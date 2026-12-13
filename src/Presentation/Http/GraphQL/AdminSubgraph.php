@@ -1,0 +1,354 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Presentation\Http\GraphQL;
+
+use App\Application\ReadModel\DeliveryRecord;
+use App\Application\ReadModel\NotificationHistory;
+use App\Application\ReadModel\Page;
+use App\Application\RegisterPushDevice\Data\DeviceToRegister;
+use App\Application\RegisterPushDevice\RegisterPushDevice;
+use App\Application\SendTestNotification\Data\TestAsked;
+use App\Application\SendTestNotification\SendTestNotification;
+use App\Application\UnregisterPushDevice\Data\DeviceToRemove;
+use App\Application\UnregisterPushDevice\Data\Unregistered;
+use App\Application\UnregisterPushDevice\UnregisterPushDevice;
+use App\Application\UpdateNotificationSettings\Data\SettingsToSave;
+use App\Application\UpdateNotificationSettings\UpdateNotificationSettings;
+use App\Domain\InvalidDevice;
+use App\Domain\InvalidSettings;
+use App\Domain\Notification;
+use App\Domain\NotificationStatus;
+use App\Domain\PushDevice;
+use App\Domain\QuietHours;
+use App\Domain\Settings;
+use App\Domain\UnknownDevice;
+use DateTimeImmutable;
+use DateTimeZone;
+use PersonalHub\Sdk\GraphQL\Connection;
+use RuntimeException;
+use Tkotosz\GraphQLFederation\Subgraph;
+use Turnout\Pipeline\BrokenPipe;
+use Turnout\Pipelines;
+
+use function Safe\file_get_contents;
+
+/**
+ * The admin GraphQL subgraph (`schema/admin.graphql`, a Federation v2 subgraph; personal-hub
+ * contract/notifications.md): writes run a use case each; reads go to the history's read model.
+ * Expected problems come back as `userErrors`; a store that is down (a `BrokenPipe`) is a GraphQL
+ * error, as the conventions say. A device's endpoint is never answered.
+ */
+final class AdminSubgraph
+{
+    private ?Subgraph $subgraph = null;
+
+    public function __construct(
+        private readonly Pipelines $pipelines,
+        private readonly NotificationHistory $history,
+        private readonly Settings $settings,
+        private readonly PushPublicKey $publicKey,
+    ) {
+    }
+
+    public function subgraph(): Subgraph
+    {
+        return $this->subgraph ??= new Subgraph(
+            sdl: file_get_contents(dirname(__DIR__, 4) . '/schema/admin.graphql'),
+            resolvers: [
+                'Query.pushPublicKey' => fn (mixed $root): string => $this->publicKey->key,
+                'Query.pushDevices' => fn (mixed $root, array $args): array => $this->devices($args),
+                'Query.notifications' => fn (mixed $root, array $args): array => $this->notifications($args),
+                'Query.notification' => fn (mixed $root, array $args): ?array => $this->notification(
+                    is_string($args['id'] ?? null) ? $args['id'] : '',
+                ),
+                'Query.notificationSettings' => fn (mixed $root): array => self::settings(
+                    $this->settings->quietHours(),
+                ),
+                'Notification.deliveries' => fn (mixed $notification): array => $this->deliveries(
+                    is_array($notification) ? $notification : [],
+                ),
+                'Mutation.registerPushDevice' => fn (mixed $root, array $args): array => $this->register($args),
+                'Mutation.unregisterPushDevice' => fn (mixed $root, array $args): array => $this->unregister($args),
+                'Mutation.sendTestNotification' => fn (mixed $root, array $args): array => $this->sendTest($args),
+                'Mutation.updateNotificationSettings' => fn (mixed $root, array $args): array
+                    => $this->updateSettings($args),
+            ],
+            references: [
+                'PushDevice' => fn (array $reference): ?array => $this->deviceById(
+                    is_string($reference['id'] ?? null) ? $reference['id'] : '',
+                ),
+                'Notification' => fn (array $reference): ?array => $this->notification(
+                    is_string($reference['id'] ?? null) ? $reference['id'] : '',
+                ),
+            ],
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function devices(array $args): array
+    {
+        [$first, $after] = self::paging($args);
+
+        return self::connection($this->history->devices($first, $after), self::device(...));
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function notifications(array $args): array
+    {
+        [$first, $after] = self::paging($args);
+        $status = is_string($args['status'] ?? null) ? NotificationStatus::tryFrom($args['status']) : null;
+
+        return self::connection($this->history->notifications($first, $after, $status), self::notificationFields(...));
+    }
+
+    /** @return array<string, mixed>|null */
+    private function notification(string $id): ?array
+    {
+        $notification = $this->history->notification($id);
+
+        return $notification === null ? null : self::notificationFields($notification);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function deviceById(string $id): ?array
+    {
+        foreach ($this->history->devices(100, null)->items as $device) {
+            if ($device->id === $id) {
+                return self::device($device);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<array-key, mixed> $notification
+     * @return list<array<string, mixed>>
+     */
+    private function deliveries(array $notification): array
+    {
+        $id = is_string($notification['id'] ?? null) ? $notification['id'] : '';
+        $devices = [];
+        foreach ($this->history->devices(100, null)->items as $device) {
+            $devices[$device->id] = self::device($device);
+        }
+
+        return array_map(static fn (DeliveryRecord $delivery): array => [
+            'device' => $delivery->deviceId === null ? null : ($devices[$delivery->deviceId] ?? null),
+            'status' => $delivery->status->value,
+            'at' => self::time($delivery->at),
+            'error' => $delivery->error,
+        ], $this->history->deliveries([$id])[$id] ?? []);
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function register(array $args): array
+    {
+        $input = is_array($args['input'] ?? null) ? $args['input'] : [];
+        $text = static fn (string $field): string => is_string($input[$field] ?? null) ? $input[$field] : '';
+        $device = $this->pipelines->run(
+            RegisterPushDevice::class,
+            new DeviceToRegister($text('endpoint'), $text('p256dh'), $text('auth'), $text('name')),
+        );
+
+        return match (true) {
+            $device instanceof PushDevice => ['pushDevice' => self::device($device), 'userErrors' => []],
+            $device instanceof InvalidDevice => ['pushDevice' => null, 'userErrors' => self::userErrors(
+                $device->problems,
+                'INVALID_DEVICE',
+            )],
+            $device instanceof BrokenPipe => throw new RuntimeException(
+                'The device could not be registered',
+                0,
+                $device->exception,
+            ),
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function unregister(array $args): array
+    {
+        $id = is_string($args['id'] ?? null) ? $args['id'] : '';
+        $removed = $this->pipelines->run(UnregisterPushDevice::class, new DeviceToRemove($id));
+
+        return match (true) {
+            $removed instanceof Unregistered => ['pushDevice' => self::device($removed->device), 'userErrors' => []],
+            $removed instanceof UnknownDevice => ['pushDevice' => null, 'userErrors' => [self::notFound('id')]],
+            $removed instanceof BrokenPipe => throw new RuntimeException(
+                'The device could not be removed',
+                0,
+                $removed->exception,
+            ),
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function sendTest(array $args): array
+    {
+        $deviceId = is_string($args['deviceId'] ?? null) ? $args['deviceId'] : null;
+        $notification = $this->pipelines->run(SendTestNotification::class, new TestAsked($deviceId));
+
+        return match (true) {
+            $notification instanceof Notification => [
+                'notification' => self::notificationFields($notification),
+                'userErrors' => [],
+            ],
+            $notification instanceof UnknownDevice => [
+                'notification' => null,
+                'userErrors' => [self::notFound('deviceId')],
+            ],
+            $notification instanceof BrokenPipe => throw new RuntimeException(
+                'The test notification could not be kept',
+                0,
+                $notification->exception,
+            ),
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function updateSettings(array $args): array
+    {
+        $input = is_array($args['input'] ?? null) ? $args['input'] : [];
+        $optional = static fn (string $field): ?string => is_string($input[$field] ?? null) ? $input[$field] : null;
+        $settings = $this->pipelines->run(UpdateNotificationSettings::class, new SettingsToSave(
+            $optional('quietHoursStart'),
+            $optional('quietHoursEnd'),
+            $optional('timeZone') ?? '',
+        ));
+
+        return match (true) {
+            $settings instanceof QuietHours => [
+                'notificationSettings' => self::settings($settings),
+                'userErrors' => [],
+            ],
+            $settings instanceof InvalidSettings => ['notificationSettings' => null, 'userErrors' => self::userErrors(
+                $settings->problems,
+                'INVALID_SETTINGS',
+            )],
+            $settings instanceof BrokenPipe => throw new RuntimeException(
+                'The settings could not be saved',
+                0,
+                $settings->exception,
+            ),
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array{positive-int, string|null}
+     */
+    private static function paging(array $args): array
+    {
+        $first = Connection::first(is_int($args['first'] ?? null) ? $args['first'] : null);
+
+        $after = Connection::decodeCursor(is_string($args['after'] ?? null) ? $args['after'] : null);
+
+        return [max(1, min(100, $first)), $after];
+    }
+
+    /**
+     * @template T of Notification|PushDevice
+     * @param Page<T> $page
+     * @param callable(T): array<string, mixed> $fields
+     * @return array<string, mixed>
+     */
+    private static function connection(Page $page, callable $fields): array
+    {
+        $last = $page->items === [] ? null : $page->items[array_key_last($page->items)];
+
+        return [
+            'nodes' => array_map($fields, $page->items),
+            'pageInfo' => [
+                'hasNextPage' => $page->hasNextPage,
+                'endCursor' => $last === null ? null : Connection::encodeCursor($last->id),
+            ],
+            'totalCount' => $page->totalCount,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function device(PushDevice $device): array
+    {
+        return [
+            'id' => $device->id,
+            'name' => $device->name,
+            'registeredAt' => self::time($device->registeredAt),
+            'lastSentAt' => $device->lastSentAt === null ? null : self::time($device->lastSentAt),
+            'lastFailedAt' => $device->lastFailedAt === null ? null : self::time($device->lastFailedAt),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function notificationFields(Notification $notification): array
+    {
+        return [
+            'id' => $notification->id,
+            'source' => $notification->source,
+            'dedupeKey' => $notification->dedupeKey,
+            'title' => $notification->title,
+            'text' => $notification->text,
+            'link' => $notification->link,
+            'urgency' => strtoupper($notification->urgency->value),
+            'status' => $notification->status->value,
+            'requestedAt' => self::time($notification->requestedAt),
+            'sentAt' => $notification->sentAt === null ? null : self::time($notification->sentAt),
+            'expiresAt' => self::time($notification->expiresAt),
+            'reason' => $notification->reason,
+        ];
+    }
+
+    /** @return array{quietHoursStart: string|null, quietHoursEnd: string|null, timeZone: string} */
+    private static function settings(QuietHours $quietHours): array
+    {
+        return [
+            'quietHoursStart' => $quietHours->start,
+            'quietHoursEnd' => $quietHours->end,
+            'timeZone' => $quietHours->timeZone,
+        ];
+    }
+
+    /**
+     * @param array<string, string> $problems
+     * @return list<array{path: list<string>, code: string, message: string}>
+     */
+    private static function userErrors(array $problems, string $code): array
+    {
+        $errors = [];
+        foreach ($problems as $field => $message) {
+            $errors[] = ['path' => ['input', $field], 'code' => $code, 'message' => $message];
+        }
+
+        return $errors;
+    }
+
+    /** @return array{path: list<string>, code: string, message: string} */
+    private static function notFound(string $argument): array
+    {
+        return ['path' => [$argument], 'code' => 'NOT_FOUND', 'message' => 'No device has this id.'];
+    }
+
+    private static function time(DateTimeImmutable $time): string
+    {
+        return $time->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.v\Z');
+    }
+}

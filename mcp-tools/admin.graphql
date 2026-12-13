@@ -1,0 +1,19 @@
+# The notifier's tools for Claude (personal-hub contract/mcp-tools.md): one named operation per
+# tool; inputs come from the variables, descriptions from the directive and the schema.
+
+query NotifierListNotifications($first: Int = 20, $after: String, $status: NotificationStatus)
+@mcpTool(name: "notifier_list_notifications", description: "Lists the notifications services sent the owner's devices, newest first, with their status (SENT, HELD by quiet hours, FAILED, …) and why one failed. Filter by status; page with `after` = the previous page's endCursor.") {
+  notifications(first: $first, after: $after, status: $status) {
+    nodes { id source title text link urgency status requestedAt sentAt reason }
+    pageInfo { hasNextPage endCursor }
+    totalCount
+  }
+}
+
+mutation NotifierSendTest
+@mcpTool(name: "notifier_send_test", description: "Sends a test notification to every device of the owner (it goes through quiet hours). Check it with notifier_list_notifications a few seconds later: SENT means a device accepted it.") {
+  sendTestNotification(deviceId: null) {
+    notification { id status }
+    userErrors { path code message }
+  }
+}

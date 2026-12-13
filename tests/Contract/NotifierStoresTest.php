@@ -1,0 +1,290 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Tests\Contract;
+
+use App\Application\ReadModel\NotificationHistory;
+use App\Domain\DeliveryStatus;
+use App\Domain\InvalidRequest;
+use App\Domain\NewPushDevice;
+use App\Domain\NotificationRequest;
+use App\Domain\Notifications;
+use App\Domain\NotificationStatus;
+use App\Domain\PushDevices;
+use App\Domain\QuietHours;
+use App\Domain\Settings;
+use App\Infrastructure\InMemory\InMemoryNotifier;
+use App\Infrastructure\Postgres\Connection;
+use App\Infrastructure\Postgres\PostgresNotifications;
+use App\Infrastructure\Postgres\PostgresPushDevices;
+use App\Infrastructure\Postgres\PostgresSettings;
+use App\Tests\Support\Subscriptions;
+use Closure;
+use LogicException;
+use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Safe\DateTimeImmutable;
+use Tkotosz\CloudEventsOutbox\EventRecorder;
+use Tkotosz\CloudEventsOutbox\Pdo\PdoOutbox;
+use Turnout\Database\Migrations;
+
+use function Safe\json_decode;
+
+/**
+ * @phpstan-type Stores array{Notifications&NotificationHistory, PushDevices, Settings, Closure(): list<string>}
+ *
+ * A contract test: the same cases for the in-memory stores the application tests use and the
+ * PostgreSQL ones the service runs on. PostgreSQL runs when `TEST_DATABASE_URL` is set (`make test`
+ * sets it to its own database): each case in a schema of its own, dropped after it.
+ */
+final class NotifierStoresTest extends TestCase
+{
+    private static ?PDO $pdo = null;
+
+    /** @return iterable<string, array{Closure(): Stores}> */
+    public static function adapters(): iterable
+    {
+        yield 'in memory' => [static function (): array {
+            $memory = new InMemoryNotifier();
+
+            return [$memory, $memory, $memory, static fn (): array => $memory->announced];
+        }];
+        yield 'PostgreSQL' => [static function (): array {
+            $pdo = self::postgres();
+            $events = new EventRecorder(new PdoOutbox($pdo), 'notifier');
+
+            return [
+                new PostgresNotifications($pdo, $events),
+                new PostgresPushDevices($pdo),
+                new PostgresSettings($pdo),
+                static function () use ($pdo): array {
+                    $types = [];
+                    $rows = $pdo->query('SELECT type, event FROM outbox ORDER BY recorded_at, id');
+                    foreach ($rows === false ? [] : $rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                        $json = is_array($row) && is_string($row['event'] ?? null) ? $row['event'] : 'null';
+                        $event = json_decode($json, true);
+                        $types[] = (is_array($row) && is_string($row['type'] ?? null) ? $row['type'] : '')
+                            . ' ' . (is_array($event) && is_string($event['subject'] ?? null) ? $event['subject'] : '');
+                    }
+
+                    return $types;
+                },
+            ];
+        }];
+    }
+
+    protected function tearDown(): void
+    {
+        if (self::$pdo !== null) {
+            self::$pdo->exec('DROP SCHEMA IF EXISTS contract_test CASCADE');
+            self::$pdo = null;
+        }
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testARequestIsKeptOnceAndARepeatIsADuplicate(Closure $adapter): void
+    {
+        [$notifications] = $adapter();
+        $first = $notifications->record(self::request('wornways', 'video:1', '2026-12-14T09:00:00.001Z'));
+        $repeat = $notifications->record(self::request('wornways', 'video:1', '2026-12-14T09:00:00.002Z'));
+        $other = $notifications->record(self::request('activities', 'video:1', '2026-12-14T09:00:00.003Z'));
+
+        self::assertSame(NotificationStatus::Queued, $first->status);
+        self::assertSame(NotificationStatus::Duplicate, $repeat->status);
+        self::assertSame(NotificationStatus::Queued, $other->status);
+        self::assertSame(
+            [$first->id, $other->id],
+            array_map(static fn ($n) => $n->id, $notifications->due(new DateTimeImmutable('2026-12-14T09:00:01Z'), 10)),
+        );
+        self::assertSame('/videos/1', $first->link);
+        self::assertSame('2026-12-15T09:00:00.001', $first->expiresAt->format('Y-m-d\TH:i:s.v'));
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testARejectedRequestIsAnnouncedAndDoesNotTakeTheKey(Closure $adapter): void
+    {
+        [$notifications, , , $announced] = $adapter();
+        $at = new DateTimeImmutable('2026-12-14T09:00:00Z');
+        $rejected = $notifications->reject(
+            new InvalidRequest('wornways', 'video:1', '', 'title is missing or empty', $at),
+        );
+        $fixed = $notifications->record(self::request('wornways', 'video:1', '2026-12-14T09:00:01Z'));
+
+        self::assertSame([NotificationStatus::Rejected, '(no title)', 'title is missing or empty'], [
+            $rejected->status,
+            $rejected->title,
+            $rejected->reason,
+        ]);
+        self::assertSame(NotificationStatus::Queued, $fixed->status);
+        self::assertSame(["notifier.notification.failed $rejected->id"], $announced());
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testANotificationIsHeldRetriedAndFinished(Closure $adapter): void
+    {
+        [$notifications, $devices, , $announced] = $adapter();
+        $device = $devices->register(self::device('Phone'), new DateTimeImmutable('2026-12-14T08:00:00Z'));
+        $notification = $notifications->record(self::request('wornways', 'video:1', '2026-12-14T09:00:00Z'));
+
+        $notifications->hold($notification->id);
+        self::assertSame(NotificationStatus::Held, $notifications->notification($notification->id)?->status);
+
+        $notifications->recordDelivery(
+            $notification->id,
+            $device->id,
+            DeliveryStatus::Failed,
+            new DateTimeImmutable('2026-12-14T09:00:01Z'),
+            '500 Internal Server Error',
+        );
+        $notifications->retryLater($notification->id, 1, new DateTimeImmutable('2026-12-14T09:00:11Z'));
+        self::assertSame([], $notifications->due(new DateTimeImmutable('2026-12-14T09:00:10Z'), 10));
+        $due = $notifications->due(new DateTimeImmutable('2026-12-14T09:00:11Z'), 10);
+        self::assertSame(1, $due[0]->attempts ?? null);
+
+        $at = new DateTimeImmutable('2026-12-14T09:00:11Z');
+        $notifications->recordDelivery($notification->id, $device->id, DeliveryStatus::Sent, $at, null);
+        $notifications->finish($notification->id, NotificationStatus::Sent, null, $at);
+
+        $kept = $notifications->notification($notification->id);
+        self::assertSame(NotificationStatus::Sent, $kept?->status);
+        self::assertSame('2026-12-14T09:00:11', $kept->sentAt?->format('Y-m-d\TH:i:s'));
+        self::assertSame([$device->id], $notifications->acceptedBy($notification->id));
+        self::assertSame(
+            [[DeliveryStatus::Failed, '500 Internal Server Error'], [DeliveryStatus::Sent, null]],
+            array_map(
+                static fn ($delivery) => [$delivery->status, $delivery->error],
+                $notifications->deliveries([$notification->id])[$notification->id],
+            ),
+        );
+        self::assertSame([], $notifications->due(new DateTimeImmutable('2026-12-14T10:00:00Z'), 10));
+        self::assertSame(["notifier.notification.sent $notification->id"], $announced());
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testARemovedDeviceLeavesItsDeliveriesWithoutIt(Closure $adapter): void
+    {
+        [$notifications, $devices] = $adapter();
+        $device = $devices->register(self::device('Tablet'), new DateTimeImmutable('2026-12-14T08:00:00Z'));
+        $notification = $notifications->record(self::request('wornways', 'video:1', '2026-12-14T09:00:00Z'));
+        $at = new DateTimeImmutable();
+        $notifications->recordDelivery($notification->id, $device->id, DeliveryStatus::Gone, $at, '410 Gone');
+
+        self::assertTrue($devices->remove($device->id));
+        self::assertFalse($devices->remove($device->id));
+        self::assertNull($devices->find($device->id));
+        $deliveries = $notifications->deliveries([$notification->id])[$notification->id];
+        self::assertCount(1, $deliveries);
+        self::assertNull($deliveries[0]->deviceId);
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testTheSameEndpointUpdatesTheDevice(Closure $adapter): void
+    {
+        [$notifications, $devices] = $adapter();
+        $phone = $devices->register(self::device('Phone'), new DateTimeImmutable('2026-12-14T08:00:00.001Z'));
+        $renamed = $devices->register(
+            self::device('Phone', 'My phone'),
+            new DateTimeImmutable('2026-12-14T08:00:00.002Z'),
+        );
+        $laptop = $devices->register(self::device('Laptop'), new DateTimeImmutable('2026-12-14T08:00:00.003Z'));
+        $devices->markSent($phone->id, new DateTimeImmutable('2026-12-14T09:00:00Z'));
+        $devices->markFailed($phone->id, new DateTimeImmutable('2026-12-14T09:00:01Z'));
+
+        self::assertSame($phone->id, $renamed->id);
+        self::assertSame(['My phone', 'Laptop'], array_map(static fn ($d) => $d->name, $devices->all()));
+        $page = $notifications->devices(1, null);
+        self::assertSame([$laptop->id], array_map(static fn ($d) => $d->id, $page->items));
+        self::assertTrue($page->hasNextPage);
+        self::assertSame(2, $page->totalCount);
+        $rest = $notifications->devices(1, $laptop->id);
+        self::assertSame('2026-12-14T09:00:00', $rest->items[0]->lastSentAt?->format('Y-m-d\TH:i:s'));
+        self::assertSame('2026-12-14T09:00:01', $rest->items[0]->lastFailedAt?->format('Y-m-d\TH:i:s'));
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testTheHistoryIsPagedFilteredAndRemovedWhenOld(Closure $adapter): void
+    {
+        [$notifications] = $adapter();
+        $old = $notifications->record(self::request('a', 'old', '2026-09-01T09:00:00Z'));
+        $notifications->finish($old->id, NotificationStatus::Sent, null, new DateTimeImmutable('2026-09-01T09:00:01Z'));
+        $waiting = $notifications->record(self::request('a', 'waiting', '2026-09-01T10:00:00Z'));
+        $new = $notifications->record(self::request('a', 'new', '2026-12-14T09:00:00Z'));
+
+        $page = $notifications->notifications(2, null, null);
+        self::assertSame([$new->id, $waiting->id], array_map(static fn ($n) => $n->id, $page->items));
+        self::assertTrue($page->hasNextPage);
+        self::assertSame(3, $page->totalCount);
+        self::assertSame([$old->id], array_map(
+            static fn ($n) => $n->id,
+            $notifications->notifications(10, null, NotificationStatus::Sent)->items,
+        ));
+        $afterWaiting = $notifications->notifications(10, $waiting->id, null)->items;
+        self::assertSame([$old->id], array_map(static fn ($n) => $n->id, $afterWaiting));
+
+        self::assertSame(1, $notifications->removeBefore(new DateTimeImmutable('2026-09-15T00:00:00Z')));
+        self::assertNull($notifications->notification($old->id));
+        self::assertNotNull($notifications->notification($waiting->id), 'a waiting one stays');
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testTheSettingsAreTheDefaultUntilSaved(Closure $adapter): void
+    {
+        [, , $settings] = $adapter();
+        self::assertEquals(QuietHours::default(), $settings->quietHours());
+
+        $off = QuietHours::from(null, null, 'UTC');
+        self::assertInstanceOf(QuietHours::class, $off);
+        $settings->saveQuietHours($off);
+        $settings->saveQuietHours($off);
+
+        self::assertEquals($off, $settings->quietHours());
+    }
+
+    private static function request(string $source, string $key, string $at): NotificationRequest
+    {
+        $request = NotificationRequest::fromEvent(
+            $source,
+            ['dedupeKey' => $key, 'title' => "Title $key", 'link' => '/videos/1'],
+            new DateTimeImmutable($at),
+        );
+
+        return $request instanceof NotificationRequest ? $request : throw new LogicException('Not a request');
+    }
+
+    private static function device(string $endpointName, ?string $name = null): NewPushDevice
+    {
+        $device = NewPushDevice::from(
+            Subscriptions::endpoint($endpointName),
+            Subscriptions::p256dh(),
+            Subscriptions::auth(),
+            $name ?? $endpointName,
+        );
+
+        return $device instanceof NewPushDevice ? $device : throw new LogicException('Not a device');
+    }
+
+    private static function postgres(): PDO
+    {
+        $url = getenv('TEST_DATABASE_URL');
+        if (!is_string($url) || $url === '') {
+            self::markTestSkipped('No PostgreSQL: set TEST_DATABASE_URL');
+        }
+        self::$pdo = Connection::fromUrl($url);
+        self::$pdo->exec(
+            'DROP SCHEMA IF EXISTS contract_test CASCADE; CREATE SCHEMA contract_test; '
+            . 'SET search_path TO contract_test',
+        );
+        new Migrations(self::$pdo, dirname(__DIR__, 2) . '/migrations')->run();
+
+        return self::$pdo;
+    }
+}

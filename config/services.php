@@ -1,0 +1,101 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Application\ReadModel\NotificationHistory;
+use App\Domain\Notifications;
+use App\Domain\PushDevices;
+use App\Domain\PushService;
+use App\Domain\Settings;
+use App\Infrastructure\Events\CorrelationIdExtension;
+use App\Infrastructure\Postgres\Connection;
+use App\Infrastructure\Postgres\PostgresNotifications;
+use App\Infrastructure\Postgres\PostgresPushDevices;
+use App\Infrastructure\Postgres\PostgresSettings;
+use App\Infrastructure\WebPush\WebPushService;
+use App\Presentation\Cli\Cli;
+use App\Presentation\Http\Api;
+use App\Presentation\Http\GraphQL\PushPublicKey;
+use App\Presentation\Http\Middleware;
+use Monolog\Formatter\JsonFormatter;
+use Monolog\Handler\StreamHandler;
+use Monolog\Level;
+use Monolog\Logger;
+use PersonalHub\Sdk\Correlation\CorrelationId;
+use PersonalHub\Sdk\Logging\LogContext;
+use Psr\Clock\ClockInterface;
+use Psr\Log\LoggerInterface;
+use Tkotosz\CloudEventsOutbox\Amqp\AmqpUrl;
+use Tkotosz\CloudEventsOutbox\EventRecorder;
+use Tkotosz\CloudEventsOutbox\Pdo\Deduplication;
+use Tkotosz\CloudEventsOutbox\Pdo\PdoOutbox;
+use Tkotosz\CloudEventsOutbox\SystemClock;
+use Tkotosz\CloudEventsOutbox\TraceContext;
+use Tkotosz\Container\Container;
+use Turnout\Application;
+use Turnout\Console\Commands;
+use Turnout\Environment;
+use Turnout\Http\Middlewares;
+
+// What autowiring can't handle: every other class is created from its constructor. The settings
+// come from environment variables: personal-hub's bin/platform-services writes DATABASE_URL,
+// MESSAGE_BROKER_URL and the VAPID key pair into var/platform-services/notifier.env, which the
+// platform's compose.yaml passes on (with VAPID_SUBJECT).
+
+// a setting the service cannot run without
+$required = static fn (Container $c, string $name): string => $c->get(Environment::class)->variable($name)
+    ?? throw new LogicException("$name is not set (personal-hub's bin/platform-services writes it)");
+
+return [
+    // the service over HTTP, the middleware every request goes through first, its console commands
+    Application::class => Api::class,
+    Middlewares::class => Middleware::class,
+    Commands::class => Cli::class,
+
+    // its database and the message broker (the broker only for the worker and the migrations)
+    PDO::class => static fn (Container $c): PDO => Connection::fromUrl($required($c, 'DATABASE_URL')),
+    AMQPChannel::class => static fn (Container $c): AMQPChannel => AmqpUrl::channel(
+        $required($c, 'MESSAGE_BROKER_URL'),
+    ),
+
+    // the notifications, the devices and the settings, kept and read in PostgreSQL
+    Notifications::class => PostgresNotifications::class,
+    NotificationHistory::class => PostgresNotifications::class,
+    PushDevices::class => PostgresPushDevices::class,
+    Settings::class => PostgresSettings::class,
+    ClockInterface::class => SystemClock::class,
+
+    // Web Push with the platform's VAPID key pair (made once by personal-hub's bin/platform-services)
+    PushService::class => static fn (Container $c): PushService => new WebPushService(
+        $required($c, 'VAPID_PUBLIC_KEY'),
+        $required($c, 'VAPID_PRIVATE_KEY'),
+        $required($c, 'VAPID_SUBJECT'),
+    ),
+    PushPublicKey::class => static fn (Container $c): PushPublicKey => new PushPublicKey(
+        $required($c, 'VAPID_PUBLIC_KEY'),
+    ),
+
+    // events: recorded in the outbox table in the change's transaction, with the trace and the
+    // request's correlation id; handled once per event (Deduplication)
+    EventRecorder::class => static fn (Container $c): EventRecorder => new EventRecorder(
+        new PdoOutbox($c->get(PDO::class)),
+        'notifier',
+        [new TraceContext(), $c->get(CorrelationIdExtension::class)],
+    ),
+    Deduplication::class => static fn (Container $c): Deduplication => new Deduplication($c->get(PDO::class)),
+
+    // log lines: JSON on the error output, with service, level, correlationId and traceId
+    // (personal-hub contract); LOG_LEVEL sets the lowest level written (info by default)
+    CorrelationId::class => static fn (): CorrelationId => new CorrelationId(),
+    LoggerInterface::class => static fn (Container $c): LoggerInterface => new Logger(
+        'notifier',
+        [new StreamHandler('php://stderr', match ($c->get(Environment::class)->variable('LOG_LEVEL')) {
+            'debug' => Level::Debug,
+            'notice' => Level::Notice,
+            'warning' => Level::Warning,
+            'error' => Level::Error,
+            default => Level::Info,
+        })->setFormatter(new JsonFormatter())],
+        [new LogContext($c->get(CorrelationId::class), 'notifier')],
+    ),
+];
