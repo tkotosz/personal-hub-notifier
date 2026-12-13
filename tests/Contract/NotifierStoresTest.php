@@ -249,6 +249,23 @@ final class NotifierStoresTest extends TestCase
         self::assertEquals($off, $settings->quietHours());
     }
 
+    public function testARequestIsKeptInsideTheTransactionTheConsumerOpened(): void
+    {
+        $pdo = self::postgres();
+        $notifications = new PostgresNotifications($pdo, new EventRecorder(new PdoOutbox($pdo), 'notifier'));
+
+        $pdo->beginTransaction();
+        $kept = $notifications->record(self::request('matters', 'reminder:1', '2026-12-14T09:00:00Z'));
+        $rejected = $notifications->reject(
+            new InvalidRequest('matters', 'reminder:2', '', 'title is missing or empty', new DateTimeImmutable()),
+        );
+        self::assertTrue($pdo->inTransaction(), 'the transaction stays the consumer\'s');
+        $pdo->rollBack();
+
+        self::assertNull($notifications->notification($kept->id), 'rolled back with the consumer\'s work');
+        self::assertNull($notifications->notification($rejected->id));
+    }
+
     private static function request(string $source, string $key, string $at): NotificationRequest
     {
         $request = NotificationRequest::fromEvent(

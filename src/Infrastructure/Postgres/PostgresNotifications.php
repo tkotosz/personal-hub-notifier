@@ -310,27 +310,44 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
     }
 
     /**
+     * The work in a transaction: its own, or the one already open (the event consumer handles an
+     * event inside its deduplication transaction, so the request and the "handled" mark are saved
+     * together); the one who opened it commits or rolls back.
+     *
      * @template T
      * @param callable(): T $work
      * @return T
      */
     private function transaction(callable $work): mixed
     {
+        $own = !$this->pdo->inTransaction();
         try {
-            $this->pdo->beginTransaction();
+            if ($own) {
+                $this->pdo->beginTransaction();
+            }
             $result = $work();
-            $this->pdo->commit();
+            if ($own) {
+                $this->pdo->commit();
+            }
 
             return $result;
         } catch (Throwable $exception) {
-            if ($this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
+            if ($own) {
+                $this->rollBackIfOpen();
             }
             throw new RuntimeException(
                 'The notifications could not be saved: ' . $exception->getMessage(),
                 0,
                 $exception,
             );
+        }
+    }
+
+    /** A transaction this store opened, rolled back (beginTransaction may have failed: then none is open). */
+    private function rollBackIfOpen(): void
+    {
+        if ($this->pdo->inTransaction()) {
+            $this->pdo->rollBack();
         }
     }
 
