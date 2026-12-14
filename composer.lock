@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "d922ea18d2baaf65e6cf467ed4d1faeb",
+    "content-hash": "e84f5f4e05f409e027cd5c7c90c69c69",
     "packages": [
         {
             "name": "brick/math",
@@ -3574,16 +3574,16 @@
         },
         {
             "name": "tkotosz/cloudevents-outbox",
-            "version": "dev-turnout",
+            "version": "0.2.0",
             "source": {
                 "type": "git",
-                "url": "git@github.com:tkotosz/cloudevents-outbox.git",
-                "reference": "b956c2146e0555c6a289c344f808e8d1939cfc08"
+                "url": "https://github.com/tkotosz/cloudevents-outbox.git",
+                "reference": "88e286357b9cf0e53240c3b46e1502f342f60386"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/tkotosz/cloudevents-outbox/zipball/b956c2146e0555c6a289c344f808e8d1939cfc08",
-                "reference": "b956c2146e0555c6a289c344f808e8d1939cfc08",
+                "url": "https://api.github.com/repos/tkotosz/cloudevents-outbox/zipball/88e286357b9cf0e53240c3b46e1502f342f60386",
+                "reference": "88e286357b9cf0e53240c3b46e1502f342f60386",
                 "shasum": ""
             },
             "require": {
@@ -3622,24 +3622,25 @@
                     "Tkotosz\\CloudEventsOutbox\\": "src/"
                 }
             },
-            "autoload-dev": {
-                "psr-4": {
-                    "Tkotosz\\CloudEventsOutbox\\Tests\\": "tests/"
-                }
-            },
+            "notification-url": "https://packagist.org/downloads/",
             "license": [
                 "MIT"
             ],
             "description": "Record CloudEvents through a transactional outbox: framework-free core, Symfony Messenger adapter, trace context carried along",
             "keywords": [
+                "Messenger",
                 "cloudevents",
                 "events",
-                "messenger",
                 "opentelemetry",
                 "outbox",
                 "transactional outbox"
             ],
-            "time": "2026-12-13T20:22:55+00:00"
+            "support": {
+                "issues": "https://github.com/tkotosz/cloudevents-outbox/issues",
+                "source": "https://github.com/tkotosz/cloudevents-outbox/tree/0.2.0"
+            },
+            "time": "2026-12-14T13:07:05+00:00",
+            "published-time": "2026-12-14T13:08:22+00:00"
         },
         {
             "name": "tkotosz/container",
@@ -8812,18 +8813,9 @@
             "published-time": "2026-12-09T11:00:28+00:00"
         }
     ],
-    "aliases": [
-        {
-            "package": "tkotosz/cloudevents-outbox",
-            "version": "dev-turnout",
-            "alias": "0.1.3",
-            "alias_normalized": "0.1.3.0"
-        }
-    ],
+    "aliases": [],
     "minimum-stability": "stable",
-    "stability-flags": {
-        "tkotosz/cloudevents-outbox": 20
-    },
+    "stability-flags": {},
     "prefer-stable": false,
     "prefer-lowest": false,
     "platform": {
