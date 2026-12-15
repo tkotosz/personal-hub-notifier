@@ -2,7 +2,7 @@
 
 The [personal-hub](https://github.com/tkotosz/personal-hub) platform service that reaches the
 owner: it delivers notifications as Web Push messages to the admin app installed on the owner's
-devices. Any service asks for one by publishing a `<service>.notification.requested` event; the
+devices, and by email from the owner's Gmail. Any service asks for one by publishing a `<service>.notification.requested` event; the
 notifier knows nothing about the services and shows what the event says. Its contract is
 personal-hub's `contract/notifications.md`. Built with the [Turnout](https://turnout.readthedocs.io/)
 framework.
@@ -14,8 +14,15 @@ framework.
   Budapest by default); refused by every device, a notification is tried again after 10 seconds,
   1 minute and 5 minutes, then fails; a device whose subscription is gone (404, 410) is removed.
   `notifier.notification.sent` / `.failed` announce the outcome.
+- **Email** (contract, "Channels"): a request asks for `push`, `email`, `push-then-email` (the
+  default: email once push gave up, or at once without a device) or `both`; the owner's choice
+  per sender wins. Sent through the Gmail API (`users.messages.send`) with the token of the Gmail
+  connection granted to the notifier (`public/connections.yaml`: `gmail.send` only; personal-hub's
+  connections service), from and to the owner's address (a setting). Without a connection email is
+  unavailable and push takes over; a failing email is tried again like a push.
 - **Admin GraphQL** at `/graphql/admin` (`schema/admin.graphql`): the VAPID public key, the
-  devices (register, remove, test), the settings (quiet hours), the history (90 days).
+  devices (register, remove, test), the settings (quiet hours, the email address, the channels per
+  sender), the history (90 days) with the channel of each delivery.
 - **Tools for Claude** (`mcp-tools/admin.graphql`): `notifier_list_notifications`,
   `notifier_send_test`.
 - `GET /health`, `GET /metrics` (`notifier_…`), JSON logs, traces, migrations in
