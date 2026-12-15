@@ -22,6 +22,7 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Tkotosz\Container\Container;
 use Turnout\Kernel;
+use Turnout\Trace\Traces;
 
 /**
  * The application's own container (config/services.php, as the kernel boots it) with the notifier's
@@ -68,6 +69,8 @@ final class TestContainer
             PDO::class => self::database(),
             // what the service logs, kept out of the tests' output
             LoggerInterface::class => new NullLogger(),
+            // no runs kept: a test's failures are its own output
+            Traces::class => null,
             ...$services,
         ]);
     }

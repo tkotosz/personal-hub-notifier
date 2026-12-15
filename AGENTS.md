@@ -11,15 +11,23 @@ platform): the image has the PHP extensions the service needs (amqp, gmp, pdo_pg
   personal-hub's `bin/platform-services` (`var/platform-services/notifier.env`: the database, the
   broker user, the VAPID key pair). Its labels are there, not here: keep
   `personal-hub.events.publishes` / `.consumes` in step with what the code records and with
-  `Subscriptions`.
+  `Subscriptions`; a volume a container writes to, besides `notifier-cache`, is listed in
+  `personal-hub.writable-volumes` (the traces' volume, `notifier-traces`, is).
 
 - Hub conventions as plain code: `src/Presentation/Http/GraphQL/` (the subgraph, resolvers
   running use cases; expected problems as `userErrors`, a `BrokenPipe` as a GraphQL error),
   `src/Presentation/Http/Operations/` (health, metrics, tool file), `src/Presentation/Events/`
   (the queue's bindings and the handler: one use case per event type, deduplicated by event id),
   `src/Presentation/Cli/` (`db:migrate`, `worker:run`), `config/services.php` (database, broker,
-  outbox, logger, Web Push). A change that records an event records it through `EventRecorder`
-  inside the change's own transaction (`PostgresNotifications::finish()`).
+  outbox, logger, Web Push, the runs kept, the spans). A change that records an event records it
+  through `EventRecorder` inside the change's own transaction (`PostgresNotifications::finish()`).
+- Runs: the runs where a step threw are kept in `var/traces/` (`Traces`: no values, 200 a
+  pipeline), the volume `notifier-traces` in personal-hub's `compose.yaml` (README "Failed runs");
+  every run and stage is a span (`Spans`, the container's `Observer`), nested in the request's or
+  the event's span; the kernel's log line for a step that threw carries `runId` beside `traceId`.
+  Use cases run from resolvers, the event handler and the worker's scheduled jobs (delivery, the
+  history cleanup) through `Pipelines::run()`, so they are kept, logged and traced as requests
+  are. The tests keep no runs (`TestContainer`: `Traces => null`).
 - A device's endpoint is a capability URL: never in the API, a log or an error text
   (`WebPushService` strips it).
 
@@ -67,7 +75,10 @@ platform): the image has the PHP extensions the service needs (amqp, gmp, pdo_pg
   - a contract test for each interface the application tests fake (`tests/Contract/`): the same
     cases for the in-memory and the real adapter, through a data provider;
   - end to end (`tests/EndToEnd/`): a few, through the booted kernel.
-  A behavior is tested at one level only.
+  A behavior is tested at one level only. The conventions are tested too
+  (`tests/Architecture/ConventionsTest.php`, PHPUnit): every context is listed in `behat.php`,
+  every endpoint is named in `Api` and every command in `Cli`; a failure names the line to write.
+  A service that drops a convention deletes its test.
 - `composer.lock` is committed. CI (`.github/workflows/ci.yml`) installs from it and audits it
   (`composer audit --locked`), weekly too. `.github/workflows/image.yml` publishes the image on a
   `vX.Y.Z` tag. Composer runs on the host (it needs git for the VCS repositories): `composer require … --ignore-platform-req=ext-amqp
@@ -76,3 +87,58 @@ platform): the image has the PHP extensions the service needs (amqp, gmp, pdo_pg
   strict rules, the layers; PHPCS: PSR-12, and classes imported with `use`, root-namespace ones
   too: `use RuntimeException;`, never `\RuntimeException`; `vendor/bin/phpcbf` fixes what it
   reports, long lines are wrapped by hand).
+
+## Finding your way
+
+Read the service's shape and its runs as text before opening files (`vendor/bin/turnout`):
+
+- `vendor/bin/turnout map`: every route and console command, one block each: its stages with
+  their file and line, the errors each stage gives, what answers them, and `⚡` on a stage that may
+  throw. `turnout map <text>` shows only the routes and commands whose name, path or class holds
+  the text; `--no-files` leaves the files out. The GraphQL endpoint is one route: the use cases its
+  resolvers run are in `src/Presentation/Http/GraphQL/AdminSubgraph.php`, the event handler's in
+  `src/Presentation/Events/HandleEvent.php`, the scheduled jobs' in
+  `src/Presentation/Cli/Worker/Work.php`. `map` builds every endpoint and command, so it needs the
+  service's settings, database and broker: it runs in the platform's container (in personal-hub,
+  `docker compose exec notifier vendor/bin/turnout map`; `make dev` first for this checkout's
+  build), not on the host or in `make test`'s container.
+- `vendor/bin/turnout runs`: the runs kept in `var/traces/`, newest first, one line each: when,
+  the label, the outcome (a value, which error, or broken) and the stage that broke. `--failed`
+  shows the failed runs only.
+- `vendor/bin/turnout run <id>`: one run, stage by stage, nested stages indented, each with its
+  rail and its time, and where a stage threw, the exception with its file and line. Production
+  keeps no values.
+- `runs` and `run` take `--traces <folder>` for runs copied from elsewhere: production's, copied
+  by personal-hub's `bin/run-fetch` (README "Failed runs"); they read files only, so they run on
+  the host after `composer install` (PHP warns that the opentelemetry extension is missing:
+  harmless here). A log line's `runId` names the run.
+- `vendor/bin/turnout view`: the same on boards, in the browser, for a person to look at.
+
+## Pitfalls
+
+Each with what to do instead. Add one when you find it; one fixed in Turnout or the SDK leaves the
+list.
+
+- List cursors: the SDK's `Connection::encodeCursor()` / `decodeCursor()` hold an id (a UUID). A
+  list paged by offset writes and reads its own cursor (the offset, base64; bills' and matters'
+  `Arguments::cursor()` / `paging()`): `decodeCursor()` refuses an offset, and every `after` would
+  give the first page again.
+- Behat: one step text has one definition, whatever its keyword. A method marked `#[Given]` and
+  `#[When]` with the same text is defined twice and fails every scenario; give it one of them, or
+  two different texts ("the owner corrected", "the owner corrects").
+- PHPStan reads no `@param` PHPDoc on an arrow function, so a handler typed there loses what the
+  PHPDoc said (`Invalid<InvalidName>` read as `Invalid`). A handler taking `Invalid<X>`, or
+  anything only PHPDoc can say, is a class with a typed `__invoke()`, or a named function.
+- `Pipeline::validateAll()` gives each part's value with its type widened: a part giving a
+  `non-empty-string` arrives as `string`. The step after it takes the wider type, and checks the
+  value again where the narrower one matters (a value object's `from()`).
+- A command that runs as long as its container (`worker:run`) is one run with one span, open all
+  that time: whatever its rounds do would be one trace of the worker's whole life. Each round and
+  each scheduled job runs on the root context (`Work::onRootContext()`:
+  `Context::getRoot()->activate()`, detached after it), so its spans start traces of their own; a
+  scheduled job added to the worker goes through it too.
+- The container builds a use case's steps when `Pipelines::run()` resolves it, before its run
+  starts: a dependency that can't be built (the database not there when `PDO` is made) throws from
+  `Pipelines::run()`, and no run of the use case is kept. Over HTTP the request's run is kept (the
+  GraphQL stage broke); in the worker an event's round fails and is logged, while a scheduled
+  job's throw ends the worker's run (kept as a failed run; Docker starts the container again).
