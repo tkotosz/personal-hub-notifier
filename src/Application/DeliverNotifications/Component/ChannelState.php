@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Application\DeliverNotifications\Component;
 
-
 /** How one channel went for a notification in this round: tried, delivered, given up, why. */
 final class ChannelState
 {

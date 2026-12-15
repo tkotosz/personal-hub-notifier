@@ -90,8 +90,13 @@ final class NotifierContext implements Context
     }
 
     #[Given(':service asked to notify the owner :title with key :key, the text :text and the link :link')]
-    public function serviceAskedWithTextAndLink(string $service, string $title, string $key, string $text, string $link): void
-    {
+    public function serviceAskedWithTextAndLink(
+        string $service,
+        string $title,
+        string $key,
+        string $text,
+        string $link,
+    ): void {
         $this->ask($service, ['dedupeKey' => $key, 'title' => $title, 'text' => $text, 'link' => $link]);
     }
 

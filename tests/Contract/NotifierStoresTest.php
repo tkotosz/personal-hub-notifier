@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Tests\Contract;
 
 use App\Application\ReadModel\NotificationHistory;
+use App\Domain\Channel;
+use App\Domain\Channels;
 use App\Domain\DeliveryStatus;
 use App\Domain\EmailAddress;
-use App\Domain\Channels;
-use App\Domain\Channel;
 use App\Domain\InvalidRequest;
 use App\Domain\NewPushDevice;
 use App\Domain\NotificationRequest;
@@ -178,7 +178,14 @@ final class NotifierStoresTest extends TestCase
         $device = $devices->register(self::device('Tablet'), new DateTimeImmutable('2026-12-14T08:00:00Z'));
         $notification = $notifications->record(self::request('wornways', 'video:1', '2026-12-14T09:00:00Z'));
         $at = new DateTimeImmutable();
-        $notifications->recordDelivery($notification->id, Channel::Push, $device->id, DeliveryStatus::Gone, $at, '410 Gone');
+        $notifications->recordDelivery(
+            $notification->id,
+            Channel::Push,
+            $device->id,
+            DeliveryStatus::Gone,
+            $at,
+            '410 Gone',
+        );
 
         self::assertTrue($devices->remove($device->id));
         self::assertFalse($devices->remove($device->id));
@@ -270,7 +277,14 @@ final class NotifierStoresTest extends TestCase
             'what a sender asks when it says nothing',
         );
         self::assertFalse($notifications->emailed($notification->id));
-        $notifications->recordDelivery($notification->id, Channel::Email, null, DeliveryStatus::Failed, $at, 'Gmail answered 500');
+        $notifications->recordDelivery(
+            $notification->id,
+            Channel::Email,
+            null,
+            DeliveryStatus::Failed,
+            $at,
+            'Gmail answered 500',
+        );
         self::assertFalse($notifications->emailed($notification->id), 'a failed email is not one sent');
         $notifications->recordDelivery($notification->id, Channel::Email, null, DeliveryStatus::Sent, $at, null);
 
@@ -302,7 +316,8 @@ final class NotifierStoresTest extends TestCase
         $settings->saveChannelOverride('matters', null);
 
         self::assertSame('owner@example.org', $settings->emailAddress()?->asString());
-        self::assertEquals(QuietHours::default(), $settings->quietHours(), 'saving the address keeps the default quiet hours');
+        // saving the address keeps the default quiet hours
+        self::assertEquals(QuietHours::default(), $settings->quietHours());
         self::assertSame(['bills' => Channels::Email, 'wornways' => Channels::Push], $settings->channelOverrides());
         $settings->saveEmailAddress(null);
         self::assertNull($settings->emailAddress());

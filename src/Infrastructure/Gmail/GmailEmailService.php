@@ -58,7 +58,8 @@ final readonly class GmailEmailService implements EmailService
         return match (true) {
             $status === 200 => EmailResult::sent(),
             $status === 401 => $this->refused(),
-            $status === 403 && str_contains($content, 'insufficientPermissions') => EmailResult::unavailable('missing_scope'),
+            $status === 403 && str_contains($content, 'insufficientPermissions')
+                => EmailResult::unavailable('missing_scope'),
             default => EmailResult::failed("Gmail answered $status"),
         };
     }

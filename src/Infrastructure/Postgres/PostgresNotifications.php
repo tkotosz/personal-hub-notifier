@@ -71,7 +71,8 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
                 $values[7] = NotificationStatus::Duplicate->value;
                 $this->pdo->prepare(
                     'INSERT INTO notifications (id, source, dedupe_key, title, text, link, urgency, status,'
-                    . ' requested_at, expires_at, device_id, channels, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    . ' requested_at, expires_at, device_id, channels, reason)'
+                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 )->execute([...$values, 'Asked for before (the same source and dedupeKey)']);
             }
 
@@ -190,7 +191,8 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
 
     public function sources(): array
     {
-        $rows = $this->query('SELECT DISTINCT source FROM notifications ORDER BY source', [])->fetchAll(PDO::FETCH_COLUMN);
+        $rows = $this->query('SELECT DISTINCT source FROM notifications ORDER BY source', [])
+            ->fetchAll(PDO::FETCH_COLUMN);
 
         return array_values(array_filter($rows, is_string(...)));
     }

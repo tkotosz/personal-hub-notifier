@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Domain;
 
-
 /**
  * Email to the owner, from the owner's Gmail through the connection granted to the notifier
  * (provider `gmail`, scope `gmail.send`). Never throws: a failure is the result.

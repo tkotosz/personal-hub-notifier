@@ -93,7 +93,9 @@ final readonly class PostgresSettings implements Settings
         $overrides = [];
         foreach ($rows as $row) {
             $source = is_array($row) && is_string($row['source'] ?? null) ? $row['source'] : null;
-            $channels = is_array($row) && is_string($row['channels'] ?? null) ? Channels::tryFrom($row['channels']) : null;
+            $channels = is_array($row) && is_string($row['channels'] ?? null)
+                ? Channels::tryFrom($row['channels'])
+                : null;
             if ($source !== null && $channels !== null) {
                 $overrides[$source] = $channels;
             }

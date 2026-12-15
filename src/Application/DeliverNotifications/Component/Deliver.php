@@ -108,7 +108,7 @@ final readonly class Deliver
         $emailWanted = !$emailClosed && !$this->notifications->emailed($notification->id) && (
             $channels->emailsAtOnce() || ($channels === Channels::PushThenEmail && $push->gaveUp)
         );
-        if ($emailWanted && $address !== null) {
+        if ($emailWanted) {
             $this->emailRound($notification, $address, $email, $now);
             if (($email->unavailable || $email->gaveUp) && $channels === Channels::Email && !$pushWanted) {
                 $pushWanted = true;
@@ -121,7 +121,7 @@ final readonly class Deliver
 
             return 'sent';
         }
-        $pushPending = $pushWanted && !$push->gaveUp && !$push->delivered;
+        $pushPending = $pushWanted && !$push->gaveUp;
         $emailPending = $emailWanted && !$email->gaveUp && !$email->unavailable;
         if ($pushPending || $emailPending) {
             $delays = [];

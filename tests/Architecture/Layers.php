@@ -99,6 +99,10 @@ final class Layers
                 Selector::classname(PDOStatement::class),
                 Selector::inNamespace('Tkotosz\CloudEventsOutbox'),
                 Selector::inNamespace('PersonalHub\Sdk\Correlation'),
+                // email: the Gmail token from personal-hub's connections, the API over HTTP, the MIME message
+                Selector::inNamespace('PersonalHub\Sdk\Connections'),
+                Selector::inNamespace('Symfony\Contracts\HttpClient'),
+                Selector::inNamespace('Symfony\Component\Mime'),
                 Selector::inNamespace('Safe'),
                 Selector::classname(RuntimeException::class),
                 Selector::classname(InvalidArgumentException::class),

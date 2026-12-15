@@ -17,7 +17,8 @@ final readonly class CheckOverride
     public function __invoke(OverrideToSet $command): OverrideSet|InvalidSettings
     {
         $source = trim($command->source);
-        if ($source === '' || strlen($source) > 64 || strspn($source, 'abcdefghijklmnopqrstuvwxyz0123456789-_') !== strlen($source)) {
+        $allowed = strspn($source, 'abcdefghijklmnopqrstuvwxyz0123456789-_');
+        if ($source === '' || strlen($source) > 64 || $allowed !== strlen($source)) {
             return new InvalidSettings(['source' => 'A service name: a-z, 0-9, - and _.']);
         }
         if ($command->channels === null) {
