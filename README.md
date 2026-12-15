@@ -25,8 +25,11 @@ framework.
   sender), the history (90 days) with the channel of each delivery.
 - **Tools for Claude** (`mcp-tools/admin.graphql`): `notifier_list_notifications`,
   `notifier_send_test`.
-- `GET /health`, `GET /metrics` (`notifier_…`), JSON logs, traces, migrations in
-  `notifier-migrate`, as every personal-hub service.
+- `GET /health`, `GET /metrics` (`notifier_…`), JSON logs (`runId` beside `traceId` on the line
+  of a step that threw), traces with a span for every Turnout run and stage
+  (`tkotosz/turnout-opentelemetry`), migrations in `notifier-migrate`, as every personal-hub
+  service.
+- **Failed runs** kept to replay: see below.
 
 ## Running it
 
@@ -43,6 +46,30 @@ make dev-stop  # back to the pinned image
 In personal-hub, `make contract-verify` checks it with the other services, and its end-to-end
 check (`tests/e2e/notifier.test.mjs`) sends a request through the broker.
 
+## Failed runs
+
+A run where a step threw (a request, a command, a use case run from a resolver, the event handler
+or a scheduled job) is kept as a file in `var/traces/`, on the volume `notifier-traces`
+(personal-hub's `compose.yaml`, on all three containers; it lasts across deploys). Only the failed
+runs, without values (requests and data may be personal): what ran, on which rail, how long, and
+what threw where. At most 200 a pipeline, the oldest removed first. The tests keep none.
+
+The log line of a step that threw names its run (`runId` beside `traceId`); so does its span in
+the monitoring (`turnout.run_id`). The run's file is `var/traces/<pipeline>/<runId>.json`, its
+pipeline's document in `var/traces/_pipelines/`.
+
+To replay one, copy the pipeline's folder and `_pipelines/` from the server (personal-hub's
+`bin/run-fetch notifier <run id>` copies them into its `var/runs/notifier/`), then, here, on the
+host:
+
+```sh
+vendor/bin/turnout view --traces ../personal-hub/var/runs/notifier   # on boards, in the browser
+vendor/bin/turnout run <run id> --traces ../personal-hub/var/runs/notifier   # as text
+```
+
+Locally the runs stay in the local platform's volume: in personal-hub, `docker compose exec
+notifier vendor/bin/turnout runs --failed`.
+
 ## Testing
 
 - `features/`: the business rules, one feature per use case (Behat, in-memory stores, a stand-in
@@ -52,3 +79,5 @@ check (`tests/e2e/notifier.test.mjs`) sends a request through the broker.
 - `tests/Contract/`: the in-memory and PostgreSQL stores, the same cases.
 - `tests/EndToEnd/`: the booted service: the contract's endpoints, and a test notification
   registered, delivered and read back.
+- `tests/Architecture/`: the layers (phpat, in PHPStan) and the conventions (every context listed
+  in `behat.php`, every endpoint in `Api`, every command in `Cli`).
