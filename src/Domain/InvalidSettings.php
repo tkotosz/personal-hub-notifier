@@ -10,7 +10,7 @@ use Turnout\Pipeline\DomainError;
 /** Notification settings that can't be kept: each wrong field with what it should be. */
 final readonly class InvalidSettings implements DomainError
 {
-    /** @param non-empty-array<'quietHoursStart'|'quietHoursEnd'|'timeZone', string> $problems */
+    /** @param non-empty-array<'quietHoursStart'|'quietHoursEnd'|'timeZone'|'emailAddress'|'source'|'channels', string> $problems */
     #[NoThrow]
     public function __construct(public array $problems)
     {

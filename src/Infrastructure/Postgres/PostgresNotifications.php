@@ -7,6 +7,8 @@ namespace App\Infrastructure\Postgres;
 use App\Application\ReadModel\DeliveryRecord;
 use App\Application\ReadModel\NotificationHistory;
 use App\Application\ReadModel\Page;
+use App\Domain\Channel;
+use App\Domain\Channels;
 use App\Domain\DeliveryStatus;
 use App\Domain\InvalidRequest;
 use App\Domain\Notification;
@@ -33,7 +35,8 @@ use function Safe\preg_match;
 final readonly class PostgresNotifications implements Notifications, NotificationHistory
 {
     private const string COLUMNS
-        = 'id, source, dedupe_key, title, text, link, urgency, status, attempts, device_id, reason';
+        = 'id, source, dedupe_key, title, text, link, urgency, status, attempts, device_id, reason, channels,'
+        . ' email_attempts';
 
     public function __construct(private PDO $pdo, private EventRecorder $events)
     {
@@ -45,7 +48,7 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
             $id = Uuid7::at($request->requestedAt);
             $insert = $this->pdo->prepare(
                 'INSERT INTO notifications (id, source, dedupe_key, title, text, link, urgency, status, requested_at,'
-                . ' expires_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                . ' expires_at, device_id, channels) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
                 . " ON CONFLICT (source, dedupe_key) WHERE status NOT IN ('DUPLICATE', 'REJECTED') DO NOTHING",
             );
             $values = [
@@ -60,6 +63,7 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
                 Times::write($request->requestedAt),
                 Times::write($request->expiresAt),
                 $request->deviceId,
+                $request->channels->value,
             ];
             $insert->execute($values);
             if ($insert->rowCount() === 0) {
@@ -67,7 +71,7 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
                 $values[7] = NotificationStatus::Duplicate->value;
                 $this->pdo->prepare(
                     'INSERT INTO notifications (id, source, dedupe_key, title, text, link, urgency, status,'
-                    . ' requested_at, expires_at, device_id, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    . ' requested_at, expires_at, device_id, channels, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 )->execute([...$values, 'Asked for before (the same source and dedupeKey)']);
             }
 
@@ -118,13 +122,15 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
         ]);
     }
 
-    public function retryLater(string $id, int $attempts, DateTimeImmutable $next): void
+    public function retryLater(string $id, int $attempts, int $emailAttempts, DateTimeImmutable $next): void
     {
         $this->query(
-            'UPDATE notifications SET status = :queued, attempts = :attempts, next_attempt_at = :next WHERE id = :id',
+            'UPDATE notifications SET status = :queued, attempts = :attempts, email_attempts = :email,'
+            . ' next_attempt_at = :next WHERE id = :id',
             [
                 'queued' => NotificationStatus::Queued->value,
                 'attempts' => $attempts,
+                'email' => $emailAttempts,
                 'next' => Times::write($next),
                 'id' => $id,
             ],
@@ -143,16 +149,18 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
 
     public function recordDelivery(
         string $id,
-        string $deviceId,
+        Channel $channel,
+        ?string $deviceId,
         DeliveryStatus $status,
         DateTimeImmutable $at,
         ?string $error,
     ): void {
         $this->query(
-            'INSERT INTO deliveries (notification_id, device_id, status, at, error)'
-            . ' VALUES (:id, :device, :status, :at, :error)',
+            'INSERT INTO deliveries (notification_id, channel, device_id, status, at, error)'
+            . ' VALUES (:id, :channel, :device, :status, :at, :error)',
             [
                 'id' => $id,
+                'channel' => $channel->value,
                 'device' => $deviceId,
                 'status' => $status->value,
                 'at' => Times::write($at),
@@ -168,6 +176,21 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
             . ' AND device_id IS NOT NULL',
             ['id' => $id],
         )->fetchAll(PDO::FETCH_COLUMN);
+
+        return array_values(array_filter($rows, is_string(...)));
+    }
+
+    public function emailed(string $id): bool
+    {
+        return $this->query(
+            "SELECT 1 FROM deliveries WHERE notification_id = :id AND channel = 'email' AND status = 'SENT' LIMIT 1",
+            ['id' => $id],
+        )->fetchColumn() !== false;
+    }
+
+    public function sources(): array
+    {
+        $rows = $this->query('SELECT DISTINCT source FROM notifications ORDER BY source', [])->fetchAll(PDO::FETCH_COLUMN);
 
         return array_values(array_filter($rows, is_string(...)));
     }
@@ -221,7 +244,7 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
         $marks = implode(', ', array_fill(0, count($ids), 'CAST(? AS uuid)'));
         try {
             $rows = $this->pdo->prepare(
-                'SELECT notification_id, device_id, status, ' . Times::select('at') . ', error FROM deliveries'
+                'SELECT notification_id, channel, device_id, status, ' . Times::select('at') . ', error FROM deliveries'
                 . " WHERE notification_id IN ($marks) ORDER BY at",
             );
             $rows->execute($ids);
@@ -232,6 +255,7 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
                     DeliveryStatus::tryFrom(self::string($row, 'status')) ?? DeliveryStatus::Failed,
                     Times::read($row['at'] ?? null) ?? throw new RuntimeException('A stored delivery has no time'),
                     is_string($row['error'] ?? null) ? $row['error'] : null,
+                    Channel::tryFrom(self::string($row, 'channel')) ?? Channel::Push,
                 );
             }
         } catch (Throwable $exception) {
@@ -284,6 +308,10 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
                 is_string($row['reason'] ?? null) ? $row['reason'] : null,
                 is_int($row['attempts'] ?? null) ? $row['attempts'] : (int) self::string($row, 'attempts'),
                 is_string($row['device_id'] ?? null) ? $row['device_id'] : null,
+                Channels::tryFrom(self::string($row, 'channels')) ?? Channels::Push,
+                is_int($row['email_attempts'] ?? null)
+                    ? $row['email_attempts']
+                    : (int) self::string($row, 'email_attempts'),
             );
         }
 

@@ -37,7 +37,26 @@ final readonly class NotificationRequest
         public DateTimeImmutable $requestedAt,
         public DateTimeImmutable $expiresAt,
         public ?string $deviceId,
+        public Channels $channels,
     ) {
+    }
+
+    /** The same request going by other channels (the owner's override for its sender). */
+    #[NoThrow]
+    public function by(Channels $channels): self
+    {
+        return new self(
+            $this->source,
+            $this->dedupeKey,
+            $this->title,
+            $this->text,
+            $this->link,
+            $this->urgency,
+            $this->requestedAt,
+            $this->expiresAt,
+            $this->deviceId,
+            $channels,
+        );
     }
 
     /** The request in a `<source>.notification.requested` event's data, or why it can't be sent. */
@@ -76,6 +95,11 @@ final readonly class NotificationRequest
         if ($urgency === null) {
             return $reject('urgency is not low, normal or high');
         }
+        $channels = $data['channels'] ?? Channels::PushThenEmail->value;
+        $channels = is_string($channels) ? Channels::tryFrom($channels) : null;
+        if ($channels === null) {
+            return $reject('channels is not push, email, push-then-email or both');
+        }
         $expiresAt = $at->modify(self::DEFAULT_LIFETIME);
         if (isset($data['expiresAt'])) {
             $expiresAt = is_string($data['expiresAt']) ? self::time($data['expiresAt']) : null;
@@ -87,23 +111,27 @@ final readonly class NotificationRequest
 
         $title = self::cut($title, self::TITLE_MAX);
 
-        return new self($source, $key, $title, $text, $link, $urgency, $at, $expiresAt, null);
+        return new self($source, $key, $title, $text, $link, $urgency, $at, $expiresAt, null, $channels);
     }
 
-    /** The test notification the owner asks for (to one device, or to all): it goes through quiet hours. */
+    /**
+     * The test notification the owner asks for (by push to one device or to all, or by email): it
+     * goes through quiet hours, and no override changes its channel.
+     */
     #[NoThrow]
-    public static function test(string $key, ?string $deviceId, DateTimeImmutable $at): self
+    public static function test(string $key, ?string $deviceId, Channels $channels, DateTimeImmutable $at): self
     {
         return new self(
             'notifier',
             $key,
             'Test notification',
-            'Notifications reach this device.',
+            $channels === Channels::Email ? 'Notifications reach this address.' : 'Notifications reach this device.',
             '/notifications',
             Urgency::High,
             $at,
             $at->modify('+10 minutes'),
             $deviceId,
+            $channels,
         );
     }
 

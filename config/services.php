@@ -3,11 +3,14 @@
 declare(strict_types=1);
 
 use App\Application\ReadModel\NotificationHistory;
+use App\Domain\AdminAddress;
+use App\Domain\EmailService;
 use App\Domain\Notifications;
 use App\Domain\PushDevices;
 use App\Domain\PushService;
 use App\Domain\Settings;
 use App\Infrastructure\Events\CorrelationIdExtension;
+use App\Infrastructure\Gmail\GmailEmailService;
 use App\Infrastructure\Postgres\Connection;
 use App\Infrastructure\Postgres\PostgresNotifications;
 use App\Infrastructure\Postgres\PostgresPushDevices;
@@ -21,10 +24,13 @@ use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\StreamHandler;
 use Monolog\Level;
 use Monolog\Logger;
+use PersonalHub\Sdk\Connections\Connections;
 use PersonalHub\Sdk\Correlation\CorrelationId;
 use PersonalHub\Sdk\Logging\LogContext;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Tkotosz\CloudEventsOutbox\Amqp\AmqpUrl;
 use Tkotosz\CloudEventsOutbox\EventRecorder;
 use Tkotosz\CloudEventsOutbox\Pdo\Deduplication;
@@ -39,12 +45,15 @@ use Turnout\Http\Middlewares;
 
 // What autowiring can't handle: every other class is created from its constructor. The settings
 // come from environment variables: personal-hub's bin/platform-services writes DATABASE_URL,
-// MESSAGE_BROKER_URL and the VAPID key pair into var/platform-services/notifier.env, which the
-// platform's compose.yaml passes on (with VAPID_SUBJECT).
+// MESSAGE_BROKER_URL, SERVICE_TOKEN and the VAPID key pair into var/platform-services/notifier.env,
+// which the platform's compose.yaml passes on (with VAPID_SUBJECT and ADMIN_URL).
 
 // a setting the service cannot run without
 $required = static fn (Container $c, string $name): string => $c->get(Environment::class)->variable($name)
     ?? throw new LogicException("$name is not set (personal-hub's bin/platform-services writes it)");
+// a setting with a default
+$optional = static fn (Container $c, string $name, string $default): string => $c->get(Environment::class)
+    ->variable($name) ?? $default;
 
 return [
     // the service over HTTP, the middleware every request goes through first, its console commands
@@ -73,6 +82,21 @@ return [
     ),
     PushPublicKey::class => static fn (Container $c): PushPublicKey => new PushPublicKey(
         $required($c, 'VAPID_PUBLIC_KEY'),
+    ),
+
+    // email through the owner's Gmail, with the token of the connection granted to the notifier
+    // (personal-hub's connections service); a link in an email is made full with the admin app's
+    // address (VAPID_SUBJECT is that address too)
+    HttpClientInterface::class => static fn (): HttpClientInterface => HttpClient::create(),
+    Connections::class => static fn (Container $c): Connections => new Connections(
+        $c->get(HttpClientInterface::class),
+        $required($c, 'SERVICE_TOKEN'),
+        $c->get(ClockInterface::class),
+        $optional($c, 'CONNECTIONS_URL', 'http://connections:8080'),
+    ),
+    EmailService::class => GmailEmailService::class,
+    AdminAddress::class => static fn (Container $c): AdminAddress => new AdminAddress(
+        $optional($c, 'ADMIN_URL', $required($c, 'VAPID_SUBJECT')),
     ),
 
     // events: recorded in the outbox table in the change's transaction, with the trace and the

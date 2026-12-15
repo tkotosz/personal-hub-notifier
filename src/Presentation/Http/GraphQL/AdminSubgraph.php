@@ -18,6 +18,12 @@ use App\Application\UpdateNotificationSettings\Data\SettingsToSave;
 use App\Application\UpdateNotificationSettings\UpdateNotificationSettings;
 use App\Domain\InvalidDevice;
 use App\Domain\InvalidSettings;
+use App\Application\SaveEmailAddress\Data\AddressToSave;
+use App\Application\SaveEmailAddress\SaveEmailAddress;
+use App\Application\SetChannelOverride\Data\OverrideToSet;
+use App\Application\SetChannelOverride\SetChannelOverride;
+use App\Domain\Channels;
+use App\Domain\EmailService;
 use App\Domain\Notification;
 use App\Domain\NotificationStatus;
 use App\Domain\PushDevice;
@@ -48,6 +54,7 @@ final class AdminSubgraph
         private readonly Pipelines $pipelines,
         private readonly NotificationHistory $history,
         private readonly Settings $settings,
+        private readonly EmailService $email,
         private readonly PushPublicKey $publicKey,
     ) {
     }
@@ -74,6 +81,13 @@ final class AdminSubgraph
                 'Mutation.sendTestNotification' => fn (mixed $root, array $args): array => $this->sendTest($args),
                 'Mutation.updateNotificationSettings' => fn (mixed $root, array $args): array
                     => $this->updateSettings($args),
+                'Mutation.setNotificationEmail' => fn (mixed $root, array $args): array => $this->setEmail($args),
+                'Mutation.setNotificationChannels' => fn (mixed $root, array $args): array
+                    => $this->setChannels($args),
+                'NotificationSettings.emailAddress' => fn (): ?string => $this->settings->emailAddress()?->asString(),
+                'NotificationSettings.emailProblem' => fn (): ?string => self::code($this->email->problem()),
+                'NotificationSettings.channelOverrides' => fn (): array => $this->overrides(),
+                'NotificationSettings.senders' => fn (): array => $this->history->sources(),
             ],
             references: [
                 'PushDevice' => fn (array $reference): ?array => $this->deviceById(
@@ -142,6 +156,7 @@ final class AdminSubgraph
         }
 
         return array_map(static fn (DeliveryRecord $delivery): array => [
+            'channel' => strtoupper($delivery->channel->value),
             'device' => $delivery->deviceId === null ? null : ($devices[$delivery->deviceId] ?? null),
             'status' => $delivery->status->value,
             'at' => self::time($delivery->at),
@@ -203,7 +218,10 @@ final class AdminSubgraph
     private function sendTest(array $args): array
     {
         $deviceId = is_string($args['deviceId'] ?? null) ? $args['deviceId'] : null;
-        $notification = $this->pipelines->run(SendTestNotification::class, new TestAsked($deviceId));
+        $notification = $this->pipelines->run(
+            SendTestNotification::class,
+            new TestAsked($deviceId, ($args['byEmail'] ?? false) === true),
+        );
 
         return match (true) {
             $notification instanceof Notification => [
@@ -314,7 +332,76 @@ final class AdminSubgraph
             'sentAt' => $notification->sentAt === null ? null : self::time($notification->sentAt),
             'expiresAt' => self::time($notification->expiresAt),
             'reason' => $notification->reason,
+            'channels' => self::channels($notification->channels),
         ];
+    }
+
+    /** PUSH_THEN_EMAIL for push-then-email. */
+    private static function channels(Channels $channels): string
+    {
+        return strtoupper(str_replace('-', '_', $channels->value));
+    }
+
+    /** NOT_GRANTED for not_granted; null stays null. */
+    private static function code(?string $reason): ?string
+    {
+        return $reason === null ? null : strtoupper($reason);
+    }
+
+    /** @return list<array{source: string, channels: string}> */
+    private function overrides(): array
+    {
+        $overrides = [];
+        foreach ($this->settings->channelOverrides() as $source => $channels) {
+            $overrides[] = ['source' => $source, 'channels' => self::channels($channels)];
+        }
+
+        return $overrides;
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function setEmail(array $args): array
+    {
+        $input = is_array($args['input'] ?? null) ? $args['input'] : [];
+        $saved = $this->pipelines->run(SaveEmailAddress::class, new AddressToSave(
+            is_string($input['address'] ?? null) ? $input['address'] : null,
+        ));
+
+        return $this->settingsPayload($saved, 'The email address could not be saved');
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function setChannels(array $args): array
+    {
+        $input = is_array($args['input'] ?? null) ? $args['input'] : [];
+        $channels = is_string($input['channels'] ?? null)
+            ? strtolower(str_replace('_', '-', $input['channels']))
+            : null;
+        $saved = $this->pipelines->run(SetChannelOverride::class, new OverrideToSet(
+            is_string($input['source'] ?? null) ? $input['source'] : '',
+            $channels,
+        ));
+
+        return $this->settingsPayload($saved, 'The channels could not be saved');
+    }
+
+    /** @return array<string, mixed> */
+    private function settingsPayload(object $saved, string $broken): array
+    {
+        return match (true) {
+            $saved instanceof InvalidSettings => [
+                'notificationSettings' => null,
+                'userErrors' => self::userErrors($saved->problems, 'INVALID_SETTINGS'),
+            ],
+            $saved instanceof BrokenPipe => throw new RuntimeException($broken, 0, $saved->exception),
+            default => ['notificationSettings' => self::settings($this->settings->quietHours()), 'userErrors' => []],
+        };
     }
 
     /** @return array{quietHoursStart: string|null, quietHoursEnd: string|null, timeZone: string} */

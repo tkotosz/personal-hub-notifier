@@ -7,7 +7,10 @@ namespace App\Infrastructure\InMemory;
 use App\Application\ReadModel\DeliveryRecord;
 use App\Application\ReadModel\NotificationHistory;
 use App\Application\ReadModel\Page;
+use App\Domain\Channel;
+use App\Domain\Channels;
 use App\Domain\DeliveryStatus;
+use App\Domain\EmailAddress;
 use App\Domain\InvalidRequest;
 use App\Domain\NewPushDevice;
 use App\Domain\Notification;
@@ -43,6 +46,9 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
     private array $devices = [];
 
     private ?QuietHours $quietHours = null;
+    private ?EmailAddress $emailAddress = null;
+    /** @var array<string, Channels> */
+    private array $overrides = [];
 
     /** @var list<string> the events a change announced: "type id" */
     public array $announced = [];
@@ -65,6 +71,7 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
             $request->expiresAt,
             reason: $taken === [] ? null : 'Asked for before (the same source and dedupeKey)',
             deviceId: $request->deviceId,
+            channels: $request->channels,
         );
         $this->notifications[$notification->id] = $notification;
         $this->nextAttempt[$notification->id] = null;
@@ -112,9 +119,13 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
         $this->change($id, ['status' => NotificationStatus::Held]);
     }
 
-    public function retryLater(string $id, int $attempts, DateTimeImmutable $next): void
+    public function retryLater(string $id, int $attempts, int $emailAttempts, DateTimeImmutable $next): void
     {
-        $this->change($id, ['status' => NotificationStatus::Queued, 'attempts' => $attempts]);
+        $this->change($id, [
+            'status' => NotificationStatus::Queued,
+            'attempts' => $attempts,
+            'emailAttempts' => $emailAttempts,
+        ]);
         $this->nextAttempt[$id] = $next;
     }
 
@@ -134,12 +145,35 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
 
     public function recordDelivery(
         string $id,
-        string $deviceId,
+        Channel $channel,
+        ?string $deviceId,
         DeliveryStatus $status,
         DateTimeImmutable $at,
         ?string $error,
     ): void {
-        $this->deliveries[$id][] = new DeliveryRecord($deviceId, $status, $at, $error);
+        $this->deliveries[$id][] = new DeliveryRecord($deviceId, $status, $at, $error, $channel);
+    }
+
+    public function emailed(string $id): bool
+    {
+        foreach ($this->deliveries[$id] ?? [] as $delivery) {
+            if ($delivery->channel === Channel::Email && $delivery->status === DeliveryStatus::Sent) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function sources(): array
+    {
+        $sources = array_values(array_unique(array_map(
+            static fn (Notification $notification): string => $notification->source,
+            $this->notifications,
+        )));
+        sort($sources);
+
+        return $sources;
     }
 
     public function acceptedBy(string $id): array
@@ -285,6 +319,32 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
         $this->quietHours = $quietHours;
     }
 
+    public function emailAddress(): ?EmailAddress
+    {
+        return $this->emailAddress;
+    }
+
+    public function saveEmailAddress(?EmailAddress $address): void
+    {
+        $this->emailAddress = $address;
+    }
+
+    public function channelOverrides(): array
+    {
+        ksort($this->overrides);
+
+        return $this->overrides;
+    }
+
+    public function saveChannelOverride(string $source, ?Channels $channels): void
+    {
+        if ($channels === null) {
+            unset($this->overrides[$source]);
+        } else {
+            $this->overrides[$source] = $channels;
+        }
+    }
+
     /** @return list<Notification> every notification kept, oldest first (for the tests' checks) */
     public function kept(): array
     {
@@ -297,6 +357,7 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
      *     reason?: string|null,
      *     sentAt?: DateTimeImmutable|null,
      *     attempts?: int,
+     *     emailAttempts?: int,
      * } $changes
      */
     private function change(string $id, array $changes): void
@@ -317,6 +378,8 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
             array_key_exists('reason', $changes) ? $changes['reason'] : $old->reason,
             $changes['attempts'] ?? $old->attempts,
             $old->deviceId,
+            $old->channels,
+            $changes['emailAttempts'] ?? $old->emailAttempts,
         );
     }
 

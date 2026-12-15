@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Application\SendTestNotification\Component;
 
 use App\Application\SendTestNotification\Data\TestAsked;
+use App\Domain\Channels;
 use App\Domain\Notification;
 use App\Domain\NotificationRequest;
 use App\Domain\Notifications;
@@ -33,6 +34,11 @@ final readonly class RecordTest
         $now = $this->clock->now();
         $key = 'test:' . $now->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z');
 
-        return $this->notifications->record(NotificationRequest::test($key, $test->deviceId, $now));
+        return $this->notifications->record(NotificationRequest::test(
+            $key,
+            $test->byEmail ? null : $test->deviceId,
+            $test->byEmail ? Channels::Email : Channels::Push,
+            $now,
+        ));
     }
 }

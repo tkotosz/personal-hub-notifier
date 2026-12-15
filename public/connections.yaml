@@ -1,0 +1,19 @@
+# What the notifier needs of personal-hub's connections service (its contract/connections.md): the
+# owner connects "Gmail for notifications" on the admin app's Connections screen and grants it to
+# the notifier, for notifications by email.
+uses:
+  gmail:
+    # sending only: the notifier never reads the mailbox
+    scopes:
+      - https://www.googleapis.com/auth/gmail.send
+providers:
+  # the same definition as the mail service's (two definitions must be identical)
+  gmail:
+    name: Gmail
+    kind: oauth2
+    authorize_url: https://accounts.google.com/o/oauth2/v2/auth
+    token_url: https://oauth2.googleapis.com/token
+    pkce: true
+    # a refresh token, and a fresh consent each time (never include_granted_scopes: connections
+    # refuses it, it would merge the grants of every connection of the account)
+    authorize_params: { access_type: offline, prompt: consent }
