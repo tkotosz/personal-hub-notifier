@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Tests\Contract;
 
 use App\Application\ReadModel\NotificationHistory;
+use App\Domain\Channel;
+use App\Domain\Channels;
 use App\Domain\DeliveryStatus;
+use App\Domain\EmailAddress;
 use App\Domain\InvalidRequest;
 use App\Domain\NewPushDevice;
 use App\Domain\NotificationRequest;
@@ -136,18 +139,20 @@ final class NotifierStoresTest extends TestCase
 
         $notifications->recordDelivery(
             $notification->id,
+            Channel::Push,
             $device->id,
             DeliveryStatus::Failed,
             new DateTimeImmutable('2026-12-14T09:00:01Z'),
             '500 Internal Server Error',
         );
-        $notifications->retryLater($notification->id, 1, new DateTimeImmutable('2026-12-14T09:00:11Z'));
+        $notifications->retryLater($notification->id, 1, 2, new DateTimeImmutable('2026-12-14T09:00:11Z'));
         self::assertSame([], $notifications->due(new DateTimeImmutable('2026-12-14T09:00:10Z'), 10));
         $due = $notifications->due(new DateTimeImmutable('2026-12-14T09:00:11Z'), 10);
         self::assertSame(1, $due[0]->attempts ?? null);
+        self::assertSame(2, $due[0]->emailAttempts ?? null);
 
         $at = new DateTimeImmutable('2026-12-14T09:00:11Z');
-        $notifications->recordDelivery($notification->id, $device->id, DeliveryStatus::Sent, $at, null);
+        $notifications->recordDelivery($notification->id, Channel::Push, $device->id, DeliveryStatus::Sent, $at, null);
         $notifications->finish($notification->id, NotificationStatus::Sent, null, $at);
 
         $kept = $notifications->notification($notification->id);
@@ -173,7 +178,14 @@ final class NotifierStoresTest extends TestCase
         $device = $devices->register(self::device('Tablet'), new DateTimeImmutable('2026-12-14T08:00:00Z'));
         $notification = $notifications->record(self::request('wornways', 'video:1', '2026-12-14T09:00:00Z'));
         $at = new DateTimeImmutable();
-        $notifications->recordDelivery($notification->id, $device->id, DeliveryStatus::Gone, $at, '410 Gone');
+        $notifications->recordDelivery(
+            $notification->id,
+            Channel::Push,
+            $device->id,
+            DeliveryStatus::Gone,
+            $at,
+            '410 Gone',
+        );
 
         self::assertTrue($devices->remove($device->id));
         self::assertFalse($devices->remove($device->id));
@@ -247,6 +259,68 @@ final class NotifierStoresTest extends TestCase
         $settings->saveQuietHours($off);
 
         self::assertEquals($off, $settings->quietHours());
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testChannelsAndEmailsAreKept(Closure $adapter): void
+    {
+        [$notifications] = $adapter();
+        $byEmail = self::request('bills', 'bill:1', '2026-12-14T09:00:00Z')->by(Channels::Email);
+        $notification = $notifications->record($byEmail);
+        $at = new DateTimeImmutable('2026-12-14T09:00:01Z');
+
+        self::assertSame(Channels::Email, $notifications->notification($notification->id)?->channels);
+        self::assertSame(
+            Channels::PushThenEmail,
+            $notifications->record(self::request('bills', 'bill:2', '2026-12-14T09:00:00Z'))->channels,
+            'what a sender asks when it says nothing',
+        );
+        self::assertFalse($notifications->emailed($notification->id));
+        $notifications->recordDelivery(
+            $notification->id,
+            Channel::Email,
+            null,
+            DeliveryStatus::Failed,
+            $at,
+            'Gmail answered 500',
+        );
+        self::assertFalse($notifications->emailed($notification->id), 'a failed email is not one sent');
+        $notifications->recordDelivery($notification->id, Channel::Email, null, DeliveryStatus::Sent, $at, null);
+
+        self::assertTrue($notifications->emailed($notification->id));
+        self::assertSame([], $notifications->acceptedBy($notification->id), 'an email is no device');
+        self::assertSame(
+            [[Channel::Email, null, DeliveryStatus::Failed], [Channel::Email, null, DeliveryStatus::Sent]],
+            array_map(
+                static fn ($delivery) => [$delivery->channel, $delivery->deviceId, $delivery->status],
+                $notifications->deliveries([$notification->id])[$notification->id],
+            ),
+        );
+        self::assertSame(['bills'], $notifications->sources());
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testTheEmailAddressAndTheOverridesAreKept(Closure $adapter): void
+    {
+        [, , $settings] = $adapter();
+        self::assertNull($settings->emailAddress());
+        self::assertSame([], $settings->channelOverrides());
+
+        $settings->saveEmailAddress(EmailAddress::from('owner@example.org'));
+        $settings->saveChannelOverride('wornways', Channels::Push);
+        $settings->saveChannelOverride('bills', Channels::Both);
+        $settings->saveChannelOverride('bills', Channels::Email);
+        $settings->saveChannelOverride('matters', Channels::Both);
+        $settings->saveChannelOverride('matters', null);
+
+        self::assertSame('owner@example.org', $settings->emailAddress()?->asString());
+        // saving the address keeps the default quiet hours
+        self::assertEquals(QuietHours::default(), $settings->quietHours());
+        self::assertSame(['bills' => Channels::Email, 'wornways' => Channels::Push], $settings->channelOverrides());
+        $settings->saveEmailAddress(null);
+        self::assertNull($settings->emailAddress());
     }
 
     public function testARequestIsKeptInsideTheTransactionTheConsumerOpened(): void

@@ -49,3 +49,10 @@ Feature: Request a notification
   Scenario: A long title is cut
     When wornways asks to notify the owner with a title of 120 characters
     Then the queued title is 100 characters long and ends with "…"
+
+  Scenario: Unknown channels are rejected
+    When wornways asks to notify the owner with:
+      | dedupeKey | video:5     |
+      | title     | Video ready |
+      | channels  | pigeon      |
+    Then the request is rejected because "channels is not push, email, push-then-email or both"

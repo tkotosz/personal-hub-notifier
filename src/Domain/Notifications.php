@@ -35,8 +35,12 @@ interface Notifications
     /** @throws RuntimeException when the store is down */
     public function hold(string $id): void;
 
-    /** @throws RuntimeException when the store is down */
-    public function retryLater(string $id, int $attempts, DateTimeImmutable $next): void;
+    /**
+     * Waits for the next try: push and email each with their failed tries so far.
+     *
+     * @throws RuntimeException when the store is down
+     */
+    public function retryLater(string $id, int $attempts, int $emailAttempts, DateTimeImmutable $next): void;
 
     /**
      * Ends it: sent (with the time), or one of the failures with the reason; announced.
@@ -45,10 +49,15 @@ interface Notifications
      */
     public function finish(string $id, NotificationStatus $status, ?string $reason, DateTimeImmutable $at): void;
 
-    /** @throws RuntimeException when the store is down */
+    /**
+     * One try: a push to a device, or an email (no device).
+     *
+     * @throws RuntimeException when the store is down
+     */
     public function recordDelivery(
         string $id,
-        string $deviceId,
+        Channel $channel,
+        ?string $deviceId,
         DeliveryStatus $status,
         DateTimeImmutable $at,
         ?string $error,
@@ -61,6 +70,13 @@ interface Notifications
      * @throws RuntimeException when the store is down
      */
     public function acceptedBy(string $id): array;
+
+    /**
+     * Whether it was emailed already (never emailed twice).
+     *
+     * @throws RuntimeException when the store is down
+     */
+    public function emailed(string $id): bool;
 
     /**
      * Removes the history older than the time; how many it removed.

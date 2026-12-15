@@ -7,7 +7,10 @@ namespace App\Domain;
 use DateTimeImmutable;
 use Tkotosz\NoThrow\NoThrow;
 
-/** A notification as the notifier keeps it: what was asked, where it is, how many times it was tried. */
+/**
+ * A notification as the notifier keeps it: what was asked, the channels it goes by (the override
+ * already applied), where it is, how many times push and email were tried.
+ */
 final readonly class Notification
 {
     #[NoThrow]
@@ -26,6 +29,8 @@ final readonly class Notification
         public ?string $reason = null,
         public int $attempts = 0,
         public ?string $deviceId = null,
+        public Channels $channels = Channels::Push,
+        public int $emailAttempts = 0,
     ) {
     }
 }

@@ -6,7 +6,12 @@ namespace App\Application\DeliverNotifications\Component;
 
 use App\Application\DeliverNotifications\Data\Delivered;
 use App\Application\DeliverNotifications\Data\DeliveryRound;
+use App\Domain\AdminAddress;
+use App\Domain\Channel;
+use App\Domain\Channels;
 use App\Domain\DeliveryStatus;
+use App\Domain\EmailAddress;
+use App\Domain\EmailService;
 use App\Domain\Notification;
 use App\Domain\Notifications;
 use App\Domain\NotificationStatus;
@@ -24,10 +29,19 @@ use function Safe\json_encode;
 
 /**
  * Each notification that is due, in order: expired ones end; low and normal ones wait out the
- * quiet hours; the others go to every device that hasn't accepted them yet (or the one device a
- * test names). Accepted by one device: sent. Refused by all: tried again after 10 s, 1 min and
- * 5 min, then failed. A device whose subscription is gone (404, 410) is removed; with none left,
- * the notification ends as "no device".
+ * quiet hours; the others go by their channels (the override applied when they were asked for):
+ *
+ * - push: to every device that hasn't accepted it yet (or the one device a test names). Refused
+ *   by all: tried again after 10 s, 1 min and 5 min, then push gives up. A device whose
+ *   subscription is gone (404, 410) is removed.
+ * - email: to the owner's address (a setting), once. Failed: tried again on the same schedule;
+ *   unavailable (no Gmail connection granted to the notifier, or it fails): not tried again, and an
+ *   email-only notification goes by push instead. No address set: email is left out.
+ * - push-then-email: email once push gave up, or at once when there is no device.
+ * - both: push and email in the same round.
+ *
+ * Delivered by any channel: sent (a channel still failing does not hold it). Nothing left to try:
+ * failed, or "no device" when there was no device to push to and no email went out.
  */
 final readonly class Deliver
 {
@@ -39,6 +53,8 @@ final readonly class Deliver
         private PushDevices $devices,
         private Settings $settings,
         private PushService $push,
+        private EmailService $email,
+        private AdminAddress $admin,
         private ClockInterface $clock,
     ) {
     }
@@ -77,19 +93,89 @@ final readonly class Deliver
      */
     private function send(Notification $notification, DateTimeImmutable $now): string
     {
+        $channels = $notification->channels;
+        $address = $this->settings->emailAddress();
+        $push = new ChannelState($notification->attempts);
+        $email = new ChannelState($notification->emailAttempts);
+
+        // push first, every round it is open; email-only goes by push when email is closed (no
+        // address, unavailable, or given up)
+        $emailClosed = $address === null || self::exhausted($email->attempts);
+        $pushWanted = $channels->pushes() || ($channels === Channels::Email && $emailClosed);
+        if ($pushWanted) {
+            $this->pushRound($notification, $push, $now);
+        }
+        $emailWanted = !$emailClosed && !$this->notifications->emailed($notification->id) && (
+            $channels->emailsAtOnce() || ($channels === Channels::PushThenEmail && $push->gaveUp)
+        );
+        if ($emailWanted) {
+            $this->emailRound($notification, $address, $email, $now);
+            if (($email->unavailable || $email->gaveUp) && $channels === Channels::Email && !$pushWanted) {
+                $pushWanted = true;
+                $this->pushRound($notification, $push, $now);
+            }
+        }
+
+        if ($push->delivered || $email->delivered) {
+            $this->notifications->finish($notification->id, NotificationStatus::Sent, null, $now);
+
+            return 'sent';
+        }
+        $pushPending = $pushWanted && !$push->gaveUp;
+        $emailPending = $emailWanted && !$email->gaveUp && !$email->unavailable;
+        if ($pushPending || $emailPending) {
+            $delays = [];
+            if ($pushPending) {
+                $delays[] = self::BACKOFF[$push->attempts] ?? 0;
+            }
+            if ($emailPending) {
+                $delays[] = self::BACKOFF[$email->attempts] ?? 0;
+            }
+            $next = $now->modify('+' . min($delays) . ' seconds');
+            $this->notifications->retryLater($notification->id, $push->attempts, $email->attempts, $next);
+
+            return 'retrying';
+        }
+        $reasons = array_values(array_filter([$push->reason, $email->reason], is_string(...)));
+        $noDevice = $pushWanted && $push->noDevice && !$emailWanted;
+        $this->notifications->finish(
+            $notification->id,
+            $noDevice ? NotificationStatus::NoDevice : NotificationStatus::Failed,
+            $reasons === [] ? 'Nothing to send it by' : implode('; ', $reasons),
+            $now,
+        );
+
+        return 'ended';
+    }
+
+    /**
+     * One try by push: to every device that hasn't accepted it yet.
+     *
+     * @throws RuntimeException when a store is down
+     */
+    private function pushRound(Notification $notification, ChannelState $state, DateTimeImmutable $now): void
+    {
+        if ($state->tried) {
+            return;
+        }
+        $state->tried = true;
+        if (self::exhausted($state->attempts)) {
+            // given up in an earlier round (email goes on retrying)
+            $state->gaveUp = true;
+            $state->reason = 'No device accepted it';
+
+            return;
+        }
         $devices = $this->targets($notification);
         if ($devices === []) {
-            $this->notifications->finish(
-                $notification->id,
-                NotificationStatus::NoDevice,
-                'No device to send it to',
-                $now,
-            );
+            $state->gaveUp = true;
+            $state->noDevice = true;
+            $state->reason = 'No device to send it to';
 
-            return 'ended';
+            return;
         }
         $accepted = $this->notifications->acceptedBy($notification->id);
-        $sent = $accepted !== [];
+        $state->delivered = $accepted !== [];
         $lastError = null;
         $ttl = max(0, $notification->expiresAt->getTimestamp() - $now->getTimestamp());
         foreach ($devices as $device) {
@@ -97,45 +183,84 @@ final readonly class Deliver
                 continue;
             }
             $result = $this->push->send($device, self::payload($notification), $ttl, $notification->urgency);
-            $this->notifications->recordDelivery($notification->id, $device->id, $result->status, $now, $result->error);
+            $this->notifications->recordDelivery(
+                $notification->id,
+                Channel::Push,
+                $device->id,
+                $result->status,
+                $now,
+                $result->error,
+            );
             match ($result->status) {
                 DeliveryStatus::Sent => $this->devices->markSent($device->id, $now),
                 DeliveryStatus::Failed => $this->devices->markFailed($device->id, $now),
                 DeliveryStatus::Gone => $this->devices->remove($device->id),
             };
-            $sent = $sent || $result->status === DeliveryStatus::Sent;
+            $state->delivered = $state->delivered || $result->status === DeliveryStatus::Sent;
             $lastError = $result->error ?? $lastError;
         }
-        if ($sent) {
-            $this->notifications->finish($notification->id, NotificationStatus::Sent, null, $now);
-
-            return 'sent';
+        if ($state->delivered) {
+            return;
         }
         if ($this->targets($notification) === []) {
-            $this->notifications->finish(
-                $notification->id,
-                NotificationStatus::NoDevice,
-                'Every device was gone',
-                $now,
-            );
+            $state->gaveUp = true;
+            $state->noDevice = true;
+            $state->reason = 'Every device was gone';
 
-            return 'ended';
+            return;
         }
-        $attempts = $notification->attempts + 1;
-        if (!isset(self::BACKOFF[$attempts])) {
-            $this->notifications->finish(
-                $notification->id,
-                NotificationStatus::Failed,
-                'No device accepted it: ' . ($lastError ?? 'unknown error'),
-                $now,
-            );
-
-            return 'ended';
+        ++$state->attempts;
+        if (!isset(self::BACKOFF[$state->attempts])) {
+            $state->gaveUp = true;
+            $state->reason = 'No device accepted it: ' . ($lastError ?? 'unknown error');
         }
-        $next = $now->modify('+' . self::BACKOFF[$attempts] . ' seconds');
-        $this->notifications->retryLater($notification->id, $attempts, $next);
+    }
 
-        return 'retrying';
+    /**
+     * One try by email, to the owner's address.
+     *
+     * @throws RuntimeException when a store is down
+     */
+    private function emailRound(
+        Notification $notification,
+        EmailAddress $address,
+        ChannelState $state,
+        DateTimeImmutable $now,
+    ): void {
+        $state->tried = true;
+        $result = $this->email->send($address, self::subject($notification), $this->body($notification));
+        $this->notifications->recordDelivery(
+            $notification->id,
+            Channel::Email,
+            null,
+            $result->status,
+            $now,
+            $result->unavailable ? "Email unavailable: $result->error" : $result->error,
+        );
+        if ($result->status === DeliveryStatus::Sent) {
+            $state->delivered = true;
+
+            return;
+        }
+        if ($result->unavailable) {
+            // not tried again: the attempts are used up, so later rounds leave email out
+            $state->unavailable = true;
+            $state->attempts = count(self::BACKOFF) + 1;
+            $state->reason = "Email unavailable: $result->error";
+
+            return;
+        }
+        ++$state->attempts;
+        if (!isset(self::BACKOFF[$state->attempts])) {
+            $state->gaveUp = true;
+            $state->reason = 'The email failed: ' . ($result->error ?? 'unknown error');
+        }
+    }
+
+    /** Whether a channel failed as often as it is tried (the first try and three retries). */
+    private static function exhausted(int $attempts): bool
+    {
+        return $attempts > count(self::BACKOFF);
     }
 
     /**
@@ -167,5 +292,26 @@ final readonly class Deliver
                 ->setTimezone(new DateTimeZone('UTC'))
                 ->format('Y-m-d\TH:i:s.v\Z'),
         ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    /** The email's subject: the title on one line. */
+    public static function subject(Notification $notification): string
+    {
+        return trim(str_replace(["\r", "\n"], ' ', $notification->title));
+    }
+
+    /** The email's body: the text, then the link as a full admin address, then where it came from. */
+    private function body(Notification $notification): string
+    {
+        $parts = [];
+        if ($notification->text !== null) {
+            $parts[] = $notification->text;
+        }
+        if ($notification->link !== null) {
+            $parts[] = $this->admin->of($notification->link);
+        }
+        $parts[] = "— personal hub, from $notification->source";
+
+        return implode("\n\n", $parts) . "\n";
     }
 }

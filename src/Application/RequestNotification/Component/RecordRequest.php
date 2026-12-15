@@ -9,12 +9,16 @@ use App\Domain\InvalidRequest;
 use App\Domain\Notification;
 use App\Domain\NotificationRequest;
 use App\Domain\Notifications;
+use App\Domain\Settings;
 use RuntimeException;
 
-/** The request kept: queued when it can be sent, rejected (and announced as failed) when it can't. */
+/**
+ * The request kept: queued when it can be sent (by the channels the owner chose for its sender, if
+ * any, else those it asks for), rejected (and announced as failed) when it can't.
+ */
 final readonly class RecordRequest
 {
-    public function __construct(private Notifications $notifications)
+    public function __construct(private Notifications $notifications, private Settings $settings)
     {
     }
 
@@ -23,8 +27,11 @@ final readonly class RecordRequest
     {
         $request = NotificationRequest::fromEvent($event->source, $event->data, $event->at);
 
-        return $request instanceof InvalidRequest
-            ? $this->notifications->reject($request)
-            : $this->notifications->record($request);
+        if ($request instanceof InvalidRequest) {
+            return $this->notifications->reject($request);
+        }
+        $override = $this->settings->channelOverrides()[$request->source] ?? null;
+
+        return $this->notifications->record($override === null ? $request : $request->by($override));
     }
 }

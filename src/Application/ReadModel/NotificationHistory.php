@@ -40,4 +40,12 @@ interface NotificationHistory
      * @throws RuntimeException
      */
     public function devices(int $first, ?string $afterId): Page;
+
+    /**
+     * The senders that asked for notifications (the history's sources), by name.
+     *
+     * @return list<string>
+     * @throws RuntimeException
+     */
+    public function sources(): array;
 }

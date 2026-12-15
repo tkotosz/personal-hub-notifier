@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Tests\Application\DeliverNotificationsContext;
+use App\Tests\Application\EmailContext;
 use App\Tests\Application\NotifierContext;
 use App\Tests\Application\RegisterPushDeviceContext;
 use App\Tests\Application\RequestNotificationContext;
@@ -30,6 +31,7 @@ return new Config()->withProfile(
             RegisterPushDeviceContext::class,
             SendTestNotificationContext::class,
             UpdateNotificationSettingsContext::class,
+            EmailContext::class,
         ),
     ),
 );
