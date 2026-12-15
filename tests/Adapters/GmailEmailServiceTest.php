@@ -79,6 +79,11 @@ final class GmailEmailServiceTest extends TestCase
     public function testWithAGrantThereIsNoProblem(): void
     {
         self::assertNull($this->email([200, []])->problem());
+        self::assertSame(
+            'unavailable',
+            $this->email([200, []], connections: [503, ['error' => 'provider_unavailable']])->problem(),
+            'connections not answering is a code too',
+        );
     }
 
     private static function address(): EmailAddress

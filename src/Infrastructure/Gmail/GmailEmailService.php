@@ -67,8 +67,12 @@ final readonly class GmailEmailService implements EmailService
     public function problem(): ?string
     {
         $token = $this->token();
+        if (!$token instanceof EmailResult) {
+            return null;
+        }
 
-        return $token instanceof EmailResult ? $token->error : null;
+        // connections' reason when there is no connection; `unavailable` when connections did not answer
+        return $token->unavailable ? $token->error : 'unavailable';
     }
 
     /** The access token, or why there is none (unavailable: no connection; failed: connections down). */
