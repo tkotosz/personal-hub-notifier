@@ -8,7 +8,7 @@ RUN := $(DEV) run --rm --no-TTY
 IMAGE := tkotosz/personal-hub-notifier
 # This repository's release: personal-hub's compose.yaml pins tkotosz/personal-hub-notifier:<VERSION>
 # (a release: bump it, tag vVERSION, push; the image workflow publishes it).
-VERSION := 0.4.0
+VERSION := 0.4.1
 PLATFORM := docker compose --project-directory $(PLATFORM_DIR) -f $(PLATFORM_DIR)/compose.yaml
 CONTAINERS := notifier-migrate notifier notifier-worker
 
