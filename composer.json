@@ -3,12 +3,6 @@
     "description": "The personal-hub platform service that notifies the owner: Web Push to the installed admin app",
     "type": "project",
     "license": "MIT",
-    "repositories": [
-        {
-            "type": "vcs",
-            "url": "https://github.com/tkotosz/turnout-opentelemetry"
-        }
-    ],
     "require": {
         "php": ">=8.4",
         "ext-amqp": "*",
