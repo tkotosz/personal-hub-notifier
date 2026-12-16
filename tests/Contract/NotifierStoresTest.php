@@ -222,6 +222,29 @@ final class NotifierStoresTest extends TestCase
 
     /** @param Closure(): Stores $adapter */
     #[DataProvider('adapters')]
+    public function testOneThatEndedIsRemovedWithItsDeliveriesAWaitingOneIsNot(Closure $adapter): void
+    {
+        [$notifications, $devices] = $adapter();
+        $device = $devices->register(self::device('Phone'), new DateTimeImmutable('2026-12-14T08:00:00Z'));
+        $sent = $notifications->record(self::request('a', 'sent', '2026-12-14T09:00:00Z'));
+        $at = new DateTimeImmutable('2026-12-14T09:00:01Z');
+        $notifications->recordDelivery($sent->id, Channel::Push, $device->id, DeliveryStatus::Sent, $at, null);
+        $notifications->finish($sent->id, NotificationStatus::Sent, null, $at);
+        $waiting = $notifications->record(self::request('a', 'waiting', '2026-12-14T09:00:00Z'));
+
+        self::assertSame(NotificationStatus::Sent, $notifications->removeEnded($sent->id)?->status);
+        self::assertNull($notifications->notification($sent->id));
+        self::assertSame([], $notifications->deliveries([$sent->id])[$sent->id] ?? []);
+
+        self::assertSame(NotificationStatus::Queued, $notifications->removeEnded($waiting->id)?->status);
+        self::assertNotNull($notifications->notification($waiting->id), 'a waiting one stays');
+
+        self::assertNull($notifications->removeEnded($sent->id), 'gone already');
+        self::assertNull($notifications->removeEnded('not-an-id'));
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
     public function testTheHistoryIsPagedFilteredAndRemovedWhenOld(Closure $adapter): void
     {
         [$notifications] = $adapter();

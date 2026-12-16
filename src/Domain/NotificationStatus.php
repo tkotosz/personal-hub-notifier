@@ -16,6 +16,12 @@ enum NotificationStatus: string
     case Rejected = 'REJECTED';
     case Duplicate = 'DUPLICATE';
 
+    /** Still to go: queued, or held by quiet hours. Never deleted. */
+    public function isWaiting(): bool
+    {
+        return in_array($this, [self::Queued, self::Held], true);
+    }
+
     /** Ended without reaching a device: the sender may want to know (`notifier.notification.failed`). */
     public function isFailure(): bool
     {

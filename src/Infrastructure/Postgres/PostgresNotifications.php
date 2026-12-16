@@ -205,6 +205,26 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
         )->rowCount();
     }
 
+    public function removeEnded(string $id): ?Notification
+    {
+        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $id) !== 1) {
+            return null;
+        }
+
+        return $this->transaction(function () use ($id): ?Notification {
+            // Locked, so delivery can't send it between the check and the removal.
+            $notification = $this->list($this->query(
+                'SELECT ' . $this->columns() . ' FROM notifications WHERE id = CAST(:id AS uuid) FOR UPDATE',
+                ['id' => $id],
+            ))[0] ?? null;
+            if ($notification !== null && !$notification->status->isWaiting()) {
+                $this->query('DELETE FROM notifications WHERE id = CAST(:id AS uuid)', ['id' => $id]);
+            }
+
+            return $notification;
+        });
+    }
+
     public function notifications(int $first, ?string $afterId, ?NotificationStatus $status): Page
     {
         $where = [];
