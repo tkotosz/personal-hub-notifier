@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Tests\Application\DeleteNotificationsContext;
 use App\Tests\Application\DeliverNotificationsContext;
 use App\Tests\Application\EmailContext;
 use App\Tests\Application\NotifierContext;
@@ -32,6 +33,7 @@ return new Config()->withProfile(
             SendTestNotificationContext::class,
             UpdateNotificationSettingsContext::class,
             EmailContext::class,
+            DeleteNotificationsContext::class,
         ),
     ),
 );

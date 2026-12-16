@@ -200,6 +200,16 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
         return count($old);
     }
 
+    public function removeEnded(string $id): ?Notification
+    {
+        $notification = $this->notifications[$id] ?? null;
+        if ($notification !== null && !$notification->status->isWaiting()) {
+            unset($this->notifications[$id], $this->deliveries[$id]);
+        }
+
+        return $notification;
+    }
+
     public function notifications(int $first, ?string $afterId, ?NotificationStatus $status): Page
     {
         $all = array_values(array_filter(

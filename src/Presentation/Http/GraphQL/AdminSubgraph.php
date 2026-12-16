@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace App\Presentation\Http\GraphQL;
 
+use App\Application\ClearNotificationHistory\ClearNotificationHistory;
+use App\Application\ClearNotificationHistory\Data\Cleared;
+use App\Application\ClearNotificationHistory\Data\HistoryToClear;
+use App\Application\DeleteNotification\Data\Deleted;
+use App\Application\DeleteNotification\Data\NotificationToDelete;
+use App\Application\DeleteNotification\DeleteNotification;
 use App\Application\ReadModel\DeliveryRecord;
 use App\Application\ReadModel\NotificationHistory;
 use App\Application\ReadModel\Page;
@@ -26,10 +32,12 @@ use App\Domain\InvalidDevice;
 use App\Domain\InvalidSettings;
 use App\Domain\Notification;
 use App\Domain\NotificationStatus;
+use App\Domain\NotificationStillWaiting;
 use App\Domain\PushDevice;
 use App\Domain\QuietHours;
 use App\Domain\Settings;
 use App\Domain\UnknownDevice;
+use App\Domain\UnknownNotification;
 use DateTimeImmutable;
 use DateTimeZone;
 use PersonalHub\Sdk\GraphQL\Connection;
@@ -84,6 +92,8 @@ final class AdminSubgraph
                 'Mutation.setNotificationEmail' => fn (mixed $root, array $args): array => $this->setEmail($args),
                 'Mutation.setNotificationChannels' => fn (mixed $root, array $args): array
                     => $this->setChannels($args),
+                'Mutation.deleteNotification' => fn (mixed $root, array $args): array => $this->delete($args),
+                'Mutation.clearNotificationHistory' => fn (): array => $this->clearHistory(),
                 'NotificationSettings.emailAddress' => fn (): ?string => $this->settings->emailAddress()?->asString(),
                 'NotificationSettings.emailProblem' => fn (): ?string => self::code($this->email->problem()),
                 'NotificationSettings.channelOverrides' => fn (): array => $this->overrides(),
@@ -207,6 +217,50 @@ final class AdminSubgraph
                 'The device could not be removed',
                 0,
                 $removed->exception,
+            ),
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function delete(array $args): array
+    {
+        $id = is_string($args['id'] ?? null) ? $args['id'] : '';
+        $deleted = $this->pipelines->run(DeleteNotification::class, new NotificationToDelete($id));
+
+        return match (true) {
+            $deleted instanceof Deleted => ['deletedId' => $deleted->id, 'userErrors' => []],
+            $deleted instanceof UnknownNotification => ['deletedId' => null, 'userErrors' => [[
+                'path' => ['id'],
+                'code' => 'NOT_FOUND',
+                'message' => 'No notification has this id.',
+            ]]],
+            $deleted instanceof NotificationStillWaiting => ['deletedId' => null, 'userErrors' => [[
+                'path' => ['id'],
+                'code' => 'NOT_FINISHED',
+                'message' => 'The notification has not gone yet; it can be deleted once it has.',
+            ]]],
+            $deleted instanceof BrokenPipe => throw new RuntimeException(
+                'The notification could not be deleted',
+                0,
+                $deleted->exception,
+            ),
+        };
+    }
+
+    /** @return array<string, mixed> */
+    private function clearHistory(): array
+    {
+        $cleared = $this->pipelines->run(ClearNotificationHistory::class, new HistoryToClear());
+
+        return match (true) {
+            $cleared instanceof Cleared => ['removed' => $cleared->count, 'userErrors' => []],
+            $cleared instanceof BrokenPipe => throw new RuntimeException(
+                'The history could not be cleared',
+                0,
+                $cleared->exception,
             ),
         };
     }

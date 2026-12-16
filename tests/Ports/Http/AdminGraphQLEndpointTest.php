@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace App\Tests\Ports\Http;
 
+use App\Application\ClearNotificationHistory\ClearNotificationHistory;
+use App\Application\ClearNotificationHistory\Data\Cleared;
+use App\Application\ClearNotificationHistory\Data\HistoryToClear;
+use App\Application\DeleteNotification\Data\Deleted;
+use App\Application\DeleteNotification\Data\NotificationToDelete;
+use App\Application\DeleteNotification\DeleteNotification;
 use App\Application\RegisterPushDevice\Data\DeviceToRegister;
 use App\Application\RegisterPushDevice\RegisterPushDevice;
 use App\Application\SendTestNotification\Data\TestAsked;
@@ -11,11 +17,17 @@ use App\Application\SendTestNotification\SendTestNotification;
 use App\Application\UpdateNotificationSettings\UpdateNotificationSettings;
 use App\Domain\InvalidDevice;
 use App\Domain\InvalidSettings;
+use App\Domain\Notification;
+use App\Domain\NotificationStatus;
+use App\Domain\NotificationStillWaiting;
 use App\Domain\PushDevice;
 use App\Domain\UnknownDevice;
+use App\Domain\UnknownNotification;
+use App\Domain\Urgency;
 use App\Presentation\Http\GraphQL\AdminGraphQLEndpoint;
 use App\Tests\TestContainer;
 use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -96,6 +108,69 @@ final class AdminGraphQLEndpointTest extends TestCase
         self::assertSame(['data' => ['sendTestNotification' => ['notification' => null, 'userErrors' => [
             ['path' => ['deviceId'], 'code' => 'NOT_FOUND'],
         ]]]], Responses::json($answer));
+    }
+
+    public function testADeletedNotificationIsAnsweredWithItsId(): void
+    {
+        $delete = StandIn::giving(new Deleted('01a28000-0000-7000-8000-000000000001'));
+
+        $answer = self::send(self::query(
+            'mutation { deleteNotification(id: "01a28000-0000-7000-8000-000000000001") '
+            . '{ deletedId userErrors { path code } } }',
+        ), [DeleteNotification::class => $delete]);
+
+        self::assertEquals(new NotificationToDelete('01a28000-0000-7000-8000-000000000001'), $delete->received());
+        self::assertSame(['data' => ['deleteNotification' => [
+            'deletedId' => '01a28000-0000-7000-8000-000000000001',
+            'userErrors' => [],
+        ]]], Responses::json($answer));
+    }
+
+    /** @return iterable<string, array{object, string}> */
+    public static function notDeleted(): iterable
+    {
+        yield 'unknown' => [new UnknownNotification('01a28000-0000-7000-8000-000000000001'), 'NOT_FOUND'];
+        yield 'still waiting' => [new NotificationStillWaiting(new Notification(
+            '01a28000-0000-7000-8000-000000000001',
+            'matters',
+            'key',
+            'Title',
+            null,
+            null,
+            Urgency::Normal,
+            NotificationStatus::Queued,
+            new DateTimeImmutable('2026-12-16T09:00:00Z'),
+            new DateTimeImmutable('2026-12-17T09:00:00Z'),
+        )), 'NOT_FINISHED'];
+    }
+
+    #[DataProvider('notDeleted')]
+    public function testANotificationNotDeletedIsAUserError(object $result, string $code): void
+    {
+        $answer = self::send(self::query(
+            'mutation { deleteNotification(id: "01a28000-0000-7000-8000-000000000001") '
+            . '{ deletedId userErrors { path code } } }',
+        ), [DeleteNotification::class => StandIn::giving($result)]);
+
+        self::assertSame(['data' => ['deleteNotification' => ['deletedId' => null, 'userErrors' => [
+            ['path' => ['id'], 'code' => $code],
+        ]]]], Responses::json($answer));
+    }
+
+    public function testClearingTheHistoryAnswersHowManyWereRemoved(): void
+    {
+        $clear = StandIn::giving(new Cleared(143));
+
+        $answer = self::send(
+            self::query('mutation { clearNotificationHistory { removed userErrors { code } } }'),
+            [ClearNotificationHistory::class => $clear],
+        );
+
+        self::assertEquals(new HistoryToClear(), $clear->received());
+        self::assertSame(
+            ['data' => ['clearNotificationHistory' => ['removed' => 143, 'userErrors' => []]]],
+            Responses::json($answer),
+        );
     }
 
     public function testWrongSettingsAreUserErrors(): void

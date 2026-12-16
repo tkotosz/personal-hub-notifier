@@ -84,4 +84,12 @@ interface Notifications
      * @throws RuntimeException when the store is down
      */
     public function removeBefore(DateTimeImmutable $before): int;
+
+    /**
+     * Removes one with its deliveries when it has ended (never a waiting one). Gives it as it
+     * was, removed or (waiting) kept; null when there is none with this id.
+     *
+     * @throws RuntimeException when the store is down
+     */
+    public function removeEnded(string $id): ?Notification;
 }
