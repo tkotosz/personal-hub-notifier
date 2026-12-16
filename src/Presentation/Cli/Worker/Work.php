@@ -17,6 +17,7 @@ use Closure;
 use Generator;
 use OpenTelemetry\Context\Context;
 use PDO;
+use PDOException;
 use Psr\Log\LoggerInterface;
 use Throwable;
 use Tkotosz\CloudEventsOutbox\Amqp\AmqpConsumer;
@@ -32,9 +33,10 @@ use Turnout\Pipelines;
 /**
  * The worker's rounds, until asked to stop: the outbox sent to the broker, the requests waiting
  * on the notifier's queue kept, then what is due delivered (DeliverNotifications); once an hour
- * the history older than 90 days removed. A round that fails is logged and the next one tries
- * again (a broker restarting, a database busy). After each round it reports, so a stop (Ctrl+C,
- * SIGTERM from `docker stop`) ends it between rounds.
+ * the history older than 90 days removed. A round starts by asking the database and is skipped
+ * while it does not answer. A round that fails is logged and the next one tries again (a broker
+ * restarting, a database busy). After each round it reports, so a stop (Ctrl+C, SIGTERM from
+ * `docker stop`) ends it between rounds.
  */
 final readonly class Work
 {
@@ -56,7 +58,8 @@ final readonly class Work
         $failed = new FailedRounds();
         $cleanedAt = 0;
         for ($round = 1;; ++$round) {
-            $result = $this->onRootContext(fn (): ?array => $this->round($relay, $consumer));
+            $answers = $this->onRootContext($this->databaseAnswers(...));
+            $result = $answers ? $this->onRootContext(fn (): ?array => $this->round($relay, $consumer)) : null;
             if ($result === null && $failed->oneMore()) {
                 $this->logger->error('Worker rounds failed in a row: stopping, to start again with new connections', [
                     'rounds' => $failed->inARow(),
@@ -71,8 +74,8 @@ final readonly class Work
                 $failed->none();
             }
             [$sent, $handled] = $result ?? [0, 0];
-            $delivered = $this->onRootContext($this->deliver(...));
-            if (time() - $cleanedAt >= 3600) {
+            $delivered = $answers ? $this->onRootContext($this->deliver(...)) : 0;
+            if ($answers && time() - $cleanedAt >= 3600) {
                 $this->onRootContext($this->removeOldHistory(...));
                 $cleanedAt = time();
             }
@@ -102,6 +105,29 @@ final readonly class Work
             return $work();
         } finally {
             $scope->detach();
+        }
+    }
+
+    /**
+     * Whether the database answers, asked before a round's work. While it restarts (a platform
+     * deploy can recreate it) the delivery would break and be kept as a failed run, and "Something
+     * broke" would page for a restart. A round skipped counts as failed (FailedRounds): the
+     * connection stays broken in this process, so after LIMIT of them the worker starts again with
+     * a new one.
+     */
+    private function databaseAnswers(): bool
+    {
+        try {
+            $this->pdo->query('SELECT 1');
+
+            return true;
+        } catch (PDOException $exception) {
+            $this->logger->warning(
+                'Database unreachable, round skipped: {message}',
+                ['message' => $exception->getMessage()],
+            );
+
+            return false;
         }
     }
 

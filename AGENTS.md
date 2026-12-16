@@ -142,3 +142,7 @@ list.
   `Pipelines::run()`, and no run of the use case is kept. Over HTTP the request's run is kept (the
   GraphQL stage broke); in the worker an event's round fails and is logged, while a scheduled
   job's throw ends the worker's run (kept as a failed run; Docker starts the container again).
+- While the database restarts (a platform deploy can recreate it), every use case the worker runs
+  would break and be kept as a failed run, paging "Something broke". A worker round asks the
+  database first (`Work::databaseAnswers()`) and is skipped with a warning while it does not
+  answer; a job added to the worker runs only when that check passed.
