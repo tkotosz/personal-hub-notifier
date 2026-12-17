@@ -7,7 +7,6 @@ namespace App\Infrastructure\WebPush;
 use App\Domain\PushDevice;
 use App\Domain\PushResult;
 use App\Domain\PushService;
-use App\Domain\Urgency;
 use Minishlink\WebPush\Subscription;
 use Minishlink\WebPush\WebPush;
 use Symfony\Component\HttpClient\HttpClient;
@@ -17,8 +16,9 @@ use Throwable;
 /**
  * Web Push through minishlink/web-push: the message encrypted for the device (aes128gcm, RFC
  * 8291), signed with the platform's VAPID key (RFC 8292), sent to the device's push service with
- * a 10-second timeout. The answer never carries the endpoint (a capability URL): an error is the
- * push service's status and reason, or what went wrong on the way.
+ * a 10-second timeout and the `Urgency: high` header (see PushService). The answer never carries
+ * the endpoint (a capability URL): an error is the push service's status and reason, or what went
+ * wrong on the way.
  */
 final class WebPushService implements PushService
 {
@@ -31,7 +31,7 @@ final class WebPushService implements PushService
     ) {
     }
 
-    public function send(PushDevice $device, string $payload, int $ttl, Urgency $urgency): PushResult
+    public function send(PushDevice $device, string $payload, int $ttl): PushResult
     {
         try {
             $report = $this->webPush()->sendOneNotification(
@@ -42,7 +42,7 @@ final class WebPushService implements PushService
                     'contentEncoding' => 'aes128gcm',
                 ]),
                 $payload,
-                ['TTL' => $ttl, 'urgency' => $urgency->value],
+                ['TTL' => $ttl, 'urgency' => 'high'],
             );
             $response = $report->getResponse();
             $error = $response === null

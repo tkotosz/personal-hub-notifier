@@ -182,7 +182,7 @@ final readonly class Deliver
             if (in_array($device->id, $accepted, true)) {
                 continue;
             }
-            $result = $this->push->send($device, self::payload($notification), $ttl, $notification->urgency);
+            $result = $this->push->send($device, self::payload($notification), $ttl);
             $this->notifications->recordDelivery(
                 $notification->id,
                 Channel::Push,
