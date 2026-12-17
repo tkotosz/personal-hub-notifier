@@ -7,17 +7,16 @@ namespace App\Tests\Support;
 use App\Domain\PushDevice;
 use App\Domain\PushResult;
 use App\Domain\PushService;
-use App\Domain\Urgency;
 
 use function Safe\json_decode;
 
 /**
- * Web Push in the tests: every message kept (device name, payload, TTL, urgency); each device's
+ * Web Push in the tests: every message kept (device name, payload, TTL); each device's
  * push service answers what the test set for its name (`answer()`), and accepts otherwise.
  */
 final class FakePush implements PushService
 {
-    /** @var list<array{device: string, payload: array<array-key, mixed>, ttl: int, urgency: Urgency}> */
+    /** @var list<array{device: string, payload: array<array-key, mixed>, ttl: int}> */
     public array $sent = [];
 
     /** @var array<string, list<PushResult>> by device name: the answers to give, in order (the last one repeats) */
@@ -28,14 +27,13 @@ final class FakePush implements PushService
         $this->answers[$deviceName] = array_values($answers);
     }
 
-    public function send(PushDevice $device, string $payload, int $ttl, Urgency $urgency): PushResult
+    public function send(PushDevice $device, string $payload, int $ttl): PushResult
     {
         $decoded = json_decode($payload, true);
         $this->sent[] = [
             'device' => $device->name,
             'payload' => is_array($decoded) ? $decoded : [],
             'ttl' => $ttl,
-            'urgency' => $urgency,
         ];
         $answers = $this->answers[$device->name] ?? [];
         if ($answers === []) {

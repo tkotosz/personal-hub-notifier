@@ -6,7 +6,6 @@ namespace App\Tests\Ports\Push;
 
 use App\Domain\DeliveryStatus;
 use App\Domain\PushDevice;
-use App\Domain\Urgency;
 use App\Infrastructure\WebPush\WebPushService;
 use App\Tests\Support\Subscriptions;
 use Minishlink\WebPush\VAPID;
@@ -35,7 +34,7 @@ final class WebPushServiceTest extends TestCase
             new DateTimeImmutable(),
         );
 
-        $result = $push->send($device, '{"title":"Test"}', 60, Urgency::High);
+        $result = $push->send($device, '{"title":"Test"}', 60);
 
         self::assertSame(DeliveryStatus::Failed, $result->status);
         self::assertNotNull($result->error);
