@@ -84,3 +84,50 @@ Feature: Deliver notifications
     And the notifications are delivered
     Then nothing went to any device
     And the notification "Video ready" is expired because "Expired before it could be sent"
+
+  Scenario: The message carries the group with its source, sticky, silent and the actions
+    Given the owner's device "Phone"
+    And lunch asked to notify the owner with:
+      | dedupeKey | lunch:1                                                                       |
+      | title     | Lunch                                                                         |
+      | group     | reminder:1                                                                    |
+      | sticky    | true                                                                          |
+      | silent    | true                                                                          |
+      | actions   | [{"title": "Done", "link": "/r/1/done"}, {"title": "Snooze 1h", "link": "/r/1/snooze"}] |
+    When the notifications are delivered
+    Then the message of "Lunch" to "Phone" carries:
+      | group   | "lunch:reminder:1"                                                                      |
+      | sticky  | true                                                                                    |
+      | silent  | true                                                                                    |
+      | actions | [{"title": "Done", "link": "/r/1/done"}, {"title": "Snooze 1h", "link": "/r/1/snooze"}] |
+
+  Scenario: A message without them is as it was
+    Given the owner's device "Phone"
+    And lunch asked to notify the owner with:
+      | dedupeKey | lunch:2 |
+      | title     | Lunch   |
+      | sticky    | false   |
+      | silent    | false   |
+      | actions   | []      |
+    When the notifications are delivered
+    Then the message of "Lunch" to "Phone" carries no "group"
+    And the message of "Lunch" to "Phone" carries no "sticky"
+    And the message of "Lunch" to "Phone" carries no "silent"
+    And the message of "Lunch" to "Phone" carries no "actions"
+
+  Scenario: Each repeat is a notification of its own
+    Given the owner's device "Phone"
+    And lunch asked to notify the owner with:
+      | dedupeKey | lunch:3    |
+      | title     | Lunch      |
+      | group     | reminder:1 |
+      | sticky    | true       |
+    And lunch asked to notify the owner with:
+      | dedupeKey | lunch:3#2  |
+      | title     | Lunch      |
+      | group     | reminder:1 |
+      | sticky    | true       |
+      | silent    | true       |
+    When the notifications are delivered
+    Then "Lunch" went to "Phone" 2 times
+    And 0 notifications are queued

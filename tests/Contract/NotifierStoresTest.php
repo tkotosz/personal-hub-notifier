@@ -11,6 +11,7 @@ use App\Domain\DeliveryStatus;
 use App\Domain\EmailAddress;
 use App\Domain\InvalidRequest;
 use App\Domain\NewPushDevice;
+use App\Domain\NotificationAction;
 use App\Domain\NotificationRequest;
 use App\Domain\Notifications;
 use App\Domain\NotificationStatus;
@@ -104,6 +105,31 @@ final class NotifierStoresTest extends TestCase
         );
         self::assertSame('/videos/1', $first->link);
         self::assertSame('2026-12-15T09:00:00.001', $first->expiresAt->format('Y-m-d\TH:i:s.v'));
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testAGroupStickySilentAndActionsAreKept(Closure $adapter): void
+    {
+        [$notifications] = $adapter();
+
+        $kept = $notifications->record(self::request('wornways', 'k1', '2026-12-14T09:00:00.001Z', [
+            'group' => 'reminder:1',
+            'sticky' => true,
+            'silent' => true,
+            'actions' => [
+                ['title' => 'Done', 'link' => '/r/1/done?a=1&b=é'],
+                ['title' => 'Snooze', 'link' => '/r/1/s'],
+            ],
+        ]));
+        $plain = $notifications->record(self::request('wornways', 'k2', '2026-12-14T09:00:00.002Z'));
+
+        self::assertSame(['reminder:1', true, true], [$kept->group, $kept->sticky, $kept->silent]);
+        self::assertSame(
+            [['Done', '/r/1/done?a=1&b=é'], ['Snooze', '/r/1/s']],
+            array_map(static fn (NotificationAction $action): array => [$action->title, $action->link], $kept->actions),
+        );
+        self::assertSame([null, false, false, []], [$plain->group, $plain->sticky, $plain->silent, $plain->actions]);
     }
 
     /** @param Closure(): Stores $adapter */
@@ -363,11 +389,12 @@ final class NotifierStoresTest extends TestCase
         self::assertNull($notifications->notification($rejected->id));
     }
 
-    private static function request(string $source, string $key, string $at): NotificationRequest
+    /** @param array<string, mixed> $more */
+    private static function request(string $source, string $key, string $at, array $more = []): NotificationRequest
     {
         $request = NotificationRequest::fromEvent(
             $source,
-            ['dedupeKey' => $key, 'title' => "Title $key", 'link' => '/videos/1'],
+            ['dedupeKey' => $key, 'title' => "Title $key", 'link' => '/videos/1', ...$more],
             new DateTimeImmutable($at),
         );
 

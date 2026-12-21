@@ -14,8 +14,10 @@ use App\Domain\UnknownDevice;
 use App\Infrastructure\InMemory\InMemoryNotifier;
 use App\Tests\Support\FakePush;
 use App\Tests\Support\FixedClock;
+use App\Tests\Support\RequestData;
 use App\Tests\Support\Subscriptions;
 use Behat\Behat\Context\Context;
+use Behat\Gherkin\Node\TableNode;
 use Behat\Step\Given;
 use Behat\Step\Then;
 use Behat\Step\When;
@@ -81,6 +83,12 @@ final class NotifierContext implements Context
     public function serviceAsked(string $service, string $title, string $key): void
     {
         $this->ask($service, ['dedupeKey' => $key, 'title' => $title]);
+    }
+
+    #[Given(':service asked to notify the owner with:')]
+    public function serviceAskedWith(string $service, TableNode $data): void
+    {
+        $this->ask($service, RequestData::from($data));
     }
 
     #[Given(':service asked to notify the owner :title with key :key by :channels')]
@@ -179,7 +187,7 @@ final class NotifierContext implements Context
         Assert::isInstanceOf($this->lastResult->value, UnknownDevice::class);
     }
 
-    /** @param array<string, string> $data */
+    /** @param array<array-key, mixed> $data */
     private function ask(string $service, array $data): void
     {
         $this->pipelines->run(

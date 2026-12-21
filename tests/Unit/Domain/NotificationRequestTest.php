@@ -62,6 +62,8 @@ final class NotificationRequestTest extends TestCase
     }
 
     private const string KEY = 'dedupeKey is missing, empty or longer than 200 characters';
+    private const string ACTIONS = 'actions is not a list of at most 2 entries, each with a title of 1 to 30'
+        . ' characters and a link that is a path in the admin app';
     private const string LINK = 'link is not a path in the admin app (/…, at most 500 characters)';
 
     /** @return iterable<string, array{mixed, string}> */
@@ -81,6 +83,26 @@ final class NotificationRequestTest extends TestCase
             ['dedupeKey' => 'k', 'title' => 't', 'urgency' => 'now'],
             'urgency is not low, normal or high',
         ];
+        yield 'a group that is not a string' => [
+            ['dedupeKey' => 'k', 'title' => 't', 'group' => 5],
+            'group is not a string of 1 to 200 characters',
+        ];
+        yield 'a group of 201 characters' => [
+            ['dedupeKey' => 'k', 'title' => 't', 'group' => str_repeat('g', 201)],
+            'group is not a string of 1 to 200 characters',
+        ];
+        yield 'actions that are not a list' => [
+            ['dedupeKey' => 'k', 'title' => 't', 'actions' => ['a' => ['title' => 'Done', 'link' => '/a']]],
+            self::ACTIONS,
+        ];
+        yield 'an action that is not an entry' => [
+            ['dedupeKey' => 'k', 'title' => 't', 'actions' => ['Done']],
+            self::ACTIONS,
+        ];
+        yield 'an action title of 31 characters' => [
+            ['dedupeKey' => 'k', 'title' => 't', 'actions' => [['title' => str_repeat('t', 31), 'link' => '/a']]],
+            self::ACTIONS,
+        ];
         yield 'an expiry that is no time' => [
             ['dedupeKey' => 'k', 'title' => 't', 'expiresAt' => 'tomorrow'],
             'expiresAt is not an ISO 8601 time',
@@ -95,6 +117,22 @@ final class NotificationRequestTest extends TestCase
         self::assertInstanceOf(InvalidRequest::class, $request);
         self::assertSame($reason, $request->reason);
         self::assertSame('wornways', $request->source);
+    }
+
+    public function testTheLimitsOfGroupAndActionsAreAccepted(): void
+    {
+        $action = ['title' => str_repeat('t', 30), 'link' => '/' . str_repeat('l', 499)];
+
+        $request = NotificationRequest::fromEvent('a', [
+            'dedupeKey' => 'k',
+            'title' => 't',
+            'group' => str_repeat('g', 200),
+            'actions' => [$action, $action],
+        ], new DateTimeImmutable());
+
+        self::assertInstanceOf(NotificationRequest::class, $request);
+        self::assertCount(2, $request->actions);
+        self::assertSame(200, mb_strlen((string) $request->group));
     }
 
     public function testAnEventWithoutASourceIsRejected(): void

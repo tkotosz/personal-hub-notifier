@@ -12,6 +12,7 @@ use App\Domain\Channels;
 use App\Domain\DeliveryStatus;
 use App\Domain\InvalidRequest;
 use App\Domain\Notification;
+use App\Domain\NotificationAction;
 use App\Domain\NotificationRequest;
 use App\Domain\Notifications;
 use App\Domain\NotificationStatus;
@@ -21,9 +22,12 @@ use DateTimeImmutable;
 use PDO;
 use PDOStatement;
 use RuntimeException;
+use Safe\Exceptions\JsonException;
 use Throwable;
 use Tkotosz\CloudEventsOutbox\EventRecorder;
 
+use function Safe\json_decode;
+use function Safe\json_encode;
 use function Safe\preg_match;
 
 /**
@@ -36,7 +40,7 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
 {
     private const string COLUMNS
         = 'id, source, dedupe_key, title, text, link, urgency, status, attempts, device_id, reason, channels,'
-        . ' email_attempts';
+        . ' email_attempts, group_name, sticky, silent, actions';
 
     public function __construct(private PDO $pdo, private EventRecorder $events)
     {
@@ -48,7 +52,8 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
             $id = Uuid7::at($request->requestedAt);
             $insert = $this->pdo->prepare(
                 'INSERT INTO notifications (id, source, dedupe_key, title, text, link, urgency, status, requested_at,'
-                . ' expires_at, device_id, channels) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                . ' expires_at, device_id, channels, group_name, sticky, silent, actions)'
+                . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
                 . " ON CONFLICT (source, dedupe_key) WHERE status NOT IN ('DUPLICATE', 'REJECTED') DO NOTHING",
             );
             $values = [
@@ -64,6 +69,14 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
                 Times::write($request->expiresAt),
                 $request->deviceId,
                 $request->channels->value,
+                $request->group,
+                $request->sticky ? 't' : 'f',
+                $request->silent ? 't' : 'f',
+                json_encode(array_map(
+                    static fn (NotificationAction $action): array
+                        => ['title' => $action->title, 'link' => $action->link],
+                    $request->actions,
+                ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             ];
             $insert->execute($values);
             if ($insert->rowCount() === 0) {
@@ -71,8 +84,8 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
                 $values[7] = NotificationStatus::Duplicate->value;
                 $this->pdo->prepare(
                     'INSERT INTO notifications (id, source, dedupe_key, title, text, link, urgency, status,'
-                    . ' requested_at, expires_at, device_id, channels, reason)'
-                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    . ' requested_at, expires_at, device_id, channels, group_name, sticky, silent, actions, reason)'
+                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 )->execute([...$values, 'Asked for before (the same source and dedupeKey)']);
             }
 
@@ -334,6 +347,10 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
                 is_int($row['email_attempts'] ?? null)
                     ? $row['email_attempts']
                     : (int) self::string($row, 'email_attempts'),
+                is_string($row['group_name'] ?? null) ? $row['group_name'] : null,
+                $row['sticky'] === true,
+                $row['silent'] === true,
+                self::actions($row['actions'] ?? null),
             );
         }
 
@@ -423,6 +440,25 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
                 $exception,
             );
         }
+    }
+
+    /** @return list<NotificationAction> the stored buttons (a JSON list of { title, link }) */
+    private static function actions(mixed $stored): array
+    {
+        try {
+            $entries = is_string($stored) ? json_decode($stored, true) : [];
+        } catch (JsonException) {
+            $entries = [];
+        }
+        $actions = [];
+        foreach (is_array($entries) ? $entries : [] as $entry) {
+            $action = NotificationAction::from($entry);
+            if ($action !== null) {
+                $actions[] = $action;
+            }
+        }
+
+        return $actions;
     }
 
     /** @param array<array-key, mixed> $row */

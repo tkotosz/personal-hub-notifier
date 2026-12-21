@@ -72,6 +72,10 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
             reason: $taken === [] ? null : 'Asked for before (the same source and dedupeKey)',
             deviceId: $request->deviceId,
             channels: $request->channels,
+            group: $request->group,
+            sticky: $request->sticky,
+            silent: $request->silent,
+            actions: $request->actions,
         );
         $this->notifications[$notification->id] = $notification;
         $this->nextAttempt[$notification->id] = null;
@@ -390,6 +394,10 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
             $old->deviceId,
             $old->channels,
             $changes['emailAttempts'] ?? $old->emailAttempts,
+            $old->group,
+            $old->sticky,
+            $old->silent,
+            $old->actions,
         );
     }
 

@@ -21,11 +21,8 @@ use App\Domain\PushService;
 use App\Domain\Settings;
 use App\Domain\Urgency;
 use DateTimeImmutable;
-use DateTimeZone;
 use Psr\Clock\ClockInterface;
 use RuntimeException;
-
-use function Safe\json_encode;
 
 /**
  * Each notification that is due, in order: expired ones end; low and normal ones wait out the
@@ -182,7 +179,7 @@ final readonly class Deliver
             if (in_array($device->id, $accepted, true)) {
                 continue;
             }
-            $result = $this->push->send($device, self::payload($notification), $ttl);
+            $result = $this->push->send($device, PushMessage::of($notification), $ttl);
             $this->notifications->recordDelivery(
                 $notification->id,
                 Channel::Push,
@@ -279,28 +276,16 @@ final readonly class Deliver
         return $device === null ? [] : [$device];
     }
 
-    /** The message the service worker shows (personal-hub contract/notifications.md, "The message"). */
-    private static function payload(Notification $notification): string
-    {
-        return json_encode([
-            'id' => $notification->id,
-            'title' => $notification->title,
-            'text' => $notification->text,
-            'link' => $notification->link,
-            'urgency' => $notification->urgency->value,
-            'requestedAt' => $notification->requestedAt
-                ->setTimezone(new DateTimeZone('UTC'))
-                ->format('Y-m-d\TH:i:s.v\Z'),
-        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-    }
-
     /** The email's subject: the title on one line. */
     public static function subject(Notification $notification): string
     {
         return trim(str_replace(["\r", "\n"], ' ', $notification->title));
     }
 
-    /** The email's body: the text, then the link as a full admin address, then where it came from. */
+    /**
+     * The email's body: the text, then the link as a full admin address, then each action as its
+     * title and full address, then where it came from.
+     */
     private function body(Notification $notification): string
     {
         $parts = [];
@@ -309,6 +294,9 @@ final readonly class Deliver
         }
         if ($notification->link !== null) {
             $parts[] = $this->admin->of($notification->link);
+        }
+        foreach ($notification->actions as $action) {
+            $parts[] = $action->title . ":\n" . $this->admin->of($action->link);
         }
         $parts[] = "— personal hub, from $notification->source";
 

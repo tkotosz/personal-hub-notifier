@@ -10,10 +10,14 @@ use App\Application\DeliverNotifications\DeliverNotifications;
 use App\Tests\Support\FakePush;
 use App\Tests\Support\FixedClock;
 use Behat\Behat\Context\Context;
+use Behat\Gherkin\Node\TableNode;
 use Behat\Step\Then;
 use Behat\Step\When;
+use LogicException;
 use Turnout\Pipelines;
 use Webmozart\Assert\Assert;
+
+use function Safe\json_decode;
 
 /**
  * The steps of the DeliverNotifications use case (features/deliver_notifications.feature, and the
@@ -59,10 +63,41 @@ final class DeliverNotificationsContext implements Context
         Assert::count(array_filter($this->devices($title), static fn (string $to): bool => $to === $device), $count);
     }
 
+    #[Then('the message of :title to :device carries:')]
+    public function theMessageCarries(string $title, string $device, TableNode $fields): void
+    {
+        $message = $this->message($title, $device);
+        foreach ($fields->getRowsHash() as $field => $json) {
+            Assert::same(
+                $message[$field] ?? null,
+                json_decode(is_string($json) ? $json : '', true),
+                "The message's $field",
+            );
+        }
+    }
+
+    #[Then('the message of :title to :device carries no :field')]
+    public function theMessageCarriesNo(string $title, string $device, string $field): void
+    {
+        Assert::keyNotExists($this->message($title, $device), $field);
+    }
+
     #[Then('nothing went to any device')]
     public function nothingWent(): void
     {
         Assert::same($this->push->sent, []);
+    }
+
+    /** @return array<array-key, mixed> */
+    private function message(string $title, string $device): array
+    {
+        foreach ($this->push->sent as $sent) {
+            if ($sent['device'] === $device && ($sent['payload']['title'] ?? null) === $title) {
+                return $sent['payload'];
+            }
+        }
+
+        throw new LogicException("No message \"$title\" went to $device");
     }
 
     /** @return list<string> */
