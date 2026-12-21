@@ -110,6 +110,34 @@ final class AdminGraphQLEndpointTest extends TestCase
         ]]]], Responses::json($answer));
     }
 
+    public function testANotificationIsAnsweredWithItsGroupAndStickiness(): void
+    {
+        $test = StandIn::giving(new Notification(
+            '01a28000-0000-7000-8000-000000000001',
+            'automations',
+            'k',
+            'Lunch',
+            null,
+            null,
+            Urgency::Normal,
+            NotificationStatus::Queued,
+            new DateTimeImmutable('2026-12-22T11:00:00Z'),
+            new DateTimeImmutable('2026-12-23T11:00:00Z'),
+            group: 'reminder:1',
+            sticky: true,
+        ));
+
+        $answer = self::send(
+            self::query('mutation { sendTestNotification { notification { group sticky } } }'),
+            [SendTestNotification::class => $test],
+        );
+
+        self::assertSame(
+            ['data' => ['sendTestNotification' => ['notification' => ['group' => 'reminder:1', 'sticky' => true]]]],
+            Responses::json($answer),
+        );
+    }
+
     public function testADeletedNotificationIsAnsweredWithItsId(): void
     {
         $delete = StandIn::giving(new Deleted('01a28000-0000-7000-8000-000000000001'));

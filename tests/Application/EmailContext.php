@@ -19,6 +19,7 @@ use App\Domain\Notification;
 use App\Infrastructure\InMemory\InMemoryNotifier;
 use App\Tests\Support\FakeEmail;
 use Behat\Behat\Context\Context;
+use Behat\Gherkin\Node\PyStringNode;
 use Behat\Step\Given;
 use Behat\Step\Then;
 use Behat\Step\When;
@@ -108,6 +109,14 @@ final class EmailContext implements Context
         Assert::count($this->email->sent, 1);
         Assert::same($this->email->sent[0]['subject'], $title);
         Assert::same($this->email->sent[0]['body'], "$text\n\n$link\n\n— personal hub, from matters\n");
+    }
+
+    #[Then(':title was emailed saying:')]
+    public function wasEmailedSaying(string $title, PyStringNode $body): void
+    {
+        Assert::count($this->email->sent, 1);
+        Assert::same($this->email->sent[0]['subject'], $title);
+        Assert::same($this->email->sent[0]['body'], $body->getRaw() . "\n");
     }
 
     #[Then('nothing was emailed')]

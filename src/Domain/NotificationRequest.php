@@ -22,6 +22,8 @@ final readonly class NotificationRequest
     public const int TITLE_MAX = 100;
     public const int TEXT_MAX = 300;
     public const int LINK_MAX = 500;
+    public const int GROUP_MAX = 200;
+    public const int ACTIONS_MAX = 2;
 
     /** how long a notification is worth sending when the request says nothing */
     public const string DEFAULT_LIFETIME = '+24 hours';
@@ -38,6 +40,11 @@ final readonly class NotificationRequest
         public DateTimeImmutable $expiresAt,
         public ?string $deviceId,
         public Channels $channels,
+        public ?string $group = null,
+        public bool $sticky = false,
+        public bool $silent = false,
+        /** @var list<NotificationAction> */
+        public array $actions = [],
     ) {
     }
 
@@ -56,6 +63,10 @@ final readonly class NotificationRequest
             $this->expiresAt,
             $this->deviceId,
             $channels,
+            $this->group,
+            $this->sticky,
+            $this->silent,
+            $this->actions,
         );
     }
 
@@ -100,6 +111,26 @@ final readonly class NotificationRequest
         if ($channels === null) {
             return $reject('channels is not push, email, push-then-email or both');
         }
+        $group = $data['group'] ?? null;
+        if ($group !== null && (!is_string($group) || !self::isGroup(trim($group)))) {
+            return $reject('group is not a string of 1 to ' . self::GROUP_MAX . ' characters');
+        }
+        $group = $group === null ? null : trim($group);
+        $sticky = $data['sticky'] ?? false;
+        if (!is_bool($sticky)) {
+            return $reject('sticky is not true or false');
+        }
+        $silent = $data['silent'] ?? false;
+        if (!is_bool($silent)) {
+            return $reject('silent is not true or false');
+        }
+        $actions = self::actions($data['actions'] ?? []);
+        if ($actions === null) {
+            return $reject(
+                'actions is not a list of at most ' . self::ACTIONS_MAX . ' entries, each with a title of 1 to '
+                . NotificationAction::TITLE_MAX . ' characters and a link that is a path in the admin app',
+            );
+        }
         $expiresAt = $at->modify(self::DEFAULT_LIFETIME);
         if (isset($data['expiresAt'])) {
             $expiresAt = is_string($data['expiresAt']) ? self::time($data['expiresAt']) : null;
@@ -111,7 +142,22 @@ final readonly class NotificationRequest
 
         $title = self::cut($title, self::TITLE_MAX);
 
-        return new self($source, $key, $title, $text, $link, $urgency, $at, $expiresAt, null, $channels);
+        return new self(
+            $source,
+            $key,
+            $title,
+            $text,
+            $link,
+            $urgency,
+            $at,
+            $expiresAt,
+            null,
+            $channels,
+            $group,
+            $sticky,
+            $silent,
+            $actions,
+        );
     }
 
     /**
@@ -150,6 +196,29 @@ final readonly class NotificationRequest
     public static function cut(string $text, int $max): string
     {
         return mb_strlen($text) <= $max ? $text : mb_substr($text, 0, $max - 1) . '…';
+    }
+
+    private static function isGroup(string $group): bool
+    {
+        return $group !== '' && mb_strlen($group) <= self::GROUP_MAX;
+    }
+
+    /** @return list<NotificationAction>|null the buttons, or null when `actions` is not a valid list of them */
+    private static function actions(mixed $actions): ?array
+    {
+        if (!is_array($actions) || !array_is_list($actions) || count($actions) > self::ACTIONS_MAX) {
+            return null;
+        }
+        $buttons = [];
+        foreach ($actions as $entry) {
+            $button = NotificationAction::from($entry);
+            if ($button === null) {
+                return null;
+            }
+            $buttons[] = $button;
+        }
+
+        return $buttons;
     }
 
     private static function time(string $text): ?DateTimeImmutable

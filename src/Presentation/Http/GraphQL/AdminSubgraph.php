@@ -381,6 +381,8 @@ final class AdminSubgraph
             'text' => $notification->text,
             'link' => $notification->link,
             'urgency' => strtoupper($notification->urgency->value),
+            'group' => $notification->group,
+            'sticky' => $notification->sticky,
             'status' => $notification->status->value,
             'requestedAt' => self::time($notification->requestedAt),
             'sentAt' => $notification->sentAt === null ? null : self::time($notification->sentAt),

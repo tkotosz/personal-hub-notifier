@@ -87,6 +87,32 @@ Feature: Deliver notifications by email
     When the notifications are delivered
     Then "Renew the insurance" was emailed with the text "Due on Friday" and the link "https://admin.example.org/matters/m1"
 
+  Scenario: The email lists the actions and leaves out group, sticky and silent
+    Given lunch asked to notify the owner with:
+      | dedupeKey | lunch:1                                                                       |
+      | title     | Lunch                                                                         |
+      | text      | Eat something                                                                 |
+      | link      | /r/1                                                                          |
+      | group     | reminder:1                                                                    |
+      | sticky    | true                                                                          |
+      | silent    | true                                                                          |
+      | actions   | [{"title": "Done", "link": "/r/1/done"}, {"title": "Snooze 1h", "link": "/r/1/snooze"}] |
+    When the notifications are delivered
+    Then "Lunch" was emailed saying:
+      """
+      Eat something
+
+      https://admin.example.org/r/1
+
+      Done:
+      https://admin.example.org/r/1/done
+
+      Snooze 1h:
+      https://admin.example.org/r/1/snooze
+
+      — personal hub, from lunch
+      """
+
   Scenario: A failing email is tried again, then an email-only one goes by push
     Given the owner's device "Phone"
     And Gmail refuses emails with "Gmail answered 500"

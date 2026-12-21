@@ -31,6 +31,11 @@ final readonly class Notification
         public ?string $deviceId = null,
         public Channels $channels = Channels::Push,
         public int $emailAttempts = 0,
+        public ?string $group = null,
+        public bool $sticky = false,
+        public bool $silent = false,
+        /** @var list<NotificationAction> */
+        public array $actions = [],
     ) {
     }
 }

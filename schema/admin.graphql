@@ -64,6 +64,10 @@ type Notification @key(fields: "id") {
   "A path in the admin app."
   link: String
   urgency: NotificationUrgency!
+  "The group its sender asked for (without the source prefix): on a device a new notification of the group replaces what is still shown of it."
+  group: String
+  "Dismissing it on a device shows it again at once, until it is answered."
+  sticky: Boolean!
   status: NotificationStatus!
   requestedAt: DateTime!
   sentAt: DateTime
