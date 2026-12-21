@@ -19,7 +19,6 @@ use App\Domain\PushDevice;
 use App\Domain\PushDevices;
 use App\Domain\PushService;
 use App\Domain\Settings;
-use App\Domain\Urgency;
 use DateTimeImmutable;
 use Psr\Clock\ClockInterface;
 use RuntimeException;
@@ -71,7 +70,7 @@ final readonly class Deliver
                     $now,
                 );
                 ++$counts['ended'];
-            } elseif ($notification->urgency !== Urgency::High && $quietHours->contains($now)) {
+            } elseif ($notification->waitsOutQuietHours() && $quietHours->contains($now)) {
                 if ($notification->status !== NotificationStatus::Held) {
                     $this->notifications->hold($notification->id);
                 }

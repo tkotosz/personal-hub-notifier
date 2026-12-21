@@ -13,10 +13,12 @@ use App\Domain\DeliveryStatus;
 use App\Domain\InvalidRequest;
 use App\Domain\Notification;
 use App\Domain\NotificationAction;
+use App\Domain\NotificationKind;
 use App\Domain\NotificationRequest;
 use App\Domain\Notifications;
 use App\Domain\NotificationStatus;
 use App\Domain\Urgency;
+use App\Domain\Withdrawal;
 use App\Infrastructure\Uuid7;
 use DateTimeImmutable;
 use PDO;
@@ -40,7 +42,7 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
 {
     private const string COLUMNS
         = 'id, source, dedupe_key, title, text, link, urgency, status, attempts, device_id, reason, channels,'
-        . ' email_attempts, group_name, sticky, silent, actions';
+        . ' email_attempts, group_name, sticky, silent, actions, kind';
 
     public function __construct(private PDO $pdo, private EventRecorder $events)
     {
@@ -54,7 +56,7 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
                 'INSERT INTO notifications (id, source, dedupe_key, title, text, link, urgency, status, requested_at,'
                 . ' expires_at, device_id, channels, group_name, sticky, silent, actions)'
                 . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-                . " ON CONFLICT (source, dedupe_key) WHERE status NOT IN ('DUPLICATE', 'REJECTED') DO NOTHING",
+                . " ON CONFLICT (source, kind, dedupe_key) WHERE status NOT IN ('DUPLICATE', 'REJECTED') DO NOTHING",
             );
             $values = [
                 $id,
@@ -115,6 +117,90 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
 
             return $this->find($id) ?? throw new RuntimeException('The notification just kept is not there');
         });
+    }
+
+    public function withdraw(Withdrawal $withdrawal, bool $push): Notification
+    {
+        return $this->transaction(function () use ($withdrawal, $push): Notification {
+            $id = Uuid7::at($withdrawal->requestedAt);
+            $values = [
+                $id,
+                $withdrawal->source,
+                $withdrawal->dedupeKey,
+                $withdrawal->title,
+                $withdrawal->text,
+                Urgency::High->value,
+                $push ? NotificationStatus::Queued->value : NotificationStatus::Sent->value,
+                Times::write($withdrawal->requestedAt),
+                Times::write($withdrawal->expiresAt()),
+                $push ? null : Times::write($withdrawal->requestedAt),
+                Channels::Push->value,
+                $withdrawal->group,
+                NotificationKind::Withdrawal->value,
+            ];
+            $columns = 'id, source, dedupe_key, title, text, urgency, status, requested_at, expires_at, sent_at,'
+                . ' channels, group_name, kind';
+            $insert = $this->pdo->prepare(
+                "INSERT INTO notifications ($columns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                . " ON CONFLICT (source, kind, dedupe_key) WHERE status NOT IN ('DUPLICATE', 'REJECTED') DO NOTHING",
+            );
+            $insert->execute($values);
+            if ($insert->rowCount() === 0) {
+                $values[6] = NotificationStatus::Duplicate->value;
+                $values[9] = null;
+                $this->pdo->prepare(
+                    "INSERT INTO notifications ($columns, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                )->execute([...$values, 'Withdrawn before (the same source and dedupeKey)']);
+            } else {
+                $this->pdo->prepare(
+                    'UPDATE notifications SET status = ?, reason = ?, next_attempt_at = NULL'
+                    . " WHERE source = ? AND group_name = ? AND kind = ? AND status IN ('QUEUED', 'HELD')",
+                )->execute([
+                    NotificationStatus::Withdrawn->value,
+                    'Its sender withdrew the group',
+                    $withdrawal->source,
+                    $withdrawal->group,
+                    NotificationKind::Notification->value,
+                ]);
+            }
+
+            return $this->find($id) ?? throw new RuntimeException('The withdrawal just kept is not there');
+        });
+    }
+
+    public function rejectWithdrawal(InvalidRequest $request): Notification
+    {
+        return $this->transaction(function () use ($request): Notification {
+            $id = Uuid7::at($request->requestedAt);
+            $this->pdo->prepare(
+                'INSERT INTO notifications (id, source, dedupe_key, title, urgency, status, requested_at, expires_at,'
+                . ' reason, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            )->execute([
+                $id,
+                $request->source,
+                $request->dedupeKey,
+                $request->title === '' ? '(no title)' : $request->title,
+                Urgency::Normal->value,
+                NotificationStatus::Rejected->value,
+                Times::write($request->requestedAt),
+                Times::write($request->requestedAt),
+                $request->reason,
+                NotificationKind::Withdrawal->value,
+            ]);
+
+            return $this->find($id) ?? throw new RuntimeException('The withdrawal just kept is not there');
+        });
+    }
+
+    public function shownOnDevices(string $source, string $group): bool
+    {
+        return $this->query(
+            'SELECT kind FROM notifications WHERE source = :source AND group_name = :group'
+            . " AND status NOT IN ('DUPLICATE', 'REJECTED') AND (kind = 'WITHDRAWAL' OR EXISTS ("
+            . " SELECT 1 FROM deliveries WHERE notification_id = notifications.id AND status = 'SENT'"
+            . ' AND device_id IS NOT NULL)) ORDER BY requested_at DESC, id DESC LIMIT 1',
+            ['source' => $source, 'group' => $group],
+        )->fetchColumn() === NotificationKind::Notification->value;
     }
 
     public function due(DateTimeImmutable $now, int $max): array
@@ -351,6 +437,7 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
                 $row['sticky'] === true,
                 $row['silent'] === true,
                 self::actions($row['actions'] ?? null),
+                NotificationKind::tryFrom(self::string($row, 'kind')) ?? NotificationKind::Notification,
             );
         }
 
@@ -360,6 +447,9 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
     private function announce(string $id, NotificationStatus $status): void
     {
         $notification = $this->find($id) ?? throw new RuntimeException('The notification to announce is not there');
+        if ($notification->kind === NotificationKind::Withdrawal) {
+            return;
+        }
         if ($status === NotificationStatus::Sent) {
             $this->events->record('notifier.notification.sent', $id, [
                 'id' => $id,

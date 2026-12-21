@@ -18,6 +18,7 @@ use App\Application\UpdateNotificationSettings\UpdateNotificationSettings;
 use App\Domain\InvalidDevice;
 use App\Domain\InvalidSettings;
 use App\Domain\Notification;
+use App\Domain\NotificationKind;
 use App\Domain\NotificationStatus;
 use App\Domain\NotificationStillWaiting;
 use App\Domain\PushDevice;
@@ -134,6 +135,34 @@ final class AdminGraphQLEndpointTest extends TestCase
 
         self::assertSame(
             ['data' => ['sendTestNotification' => ['notification' => ['group' => 'reminder:1', 'sticky' => true]]]],
+            Responses::json($answer),
+        );
+    }
+
+    public function testAWithdrawalIsAnsweredAsOneWithItsStatus(): void
+    {
+        $test = StandIn::giving(new Notification(
+            '01a28000-0000-7000-8000-000000000001',
+            'automations',
+            'w1',
+            'Done: Lunch',
+            null,
+            null,
+            Urgency::High,
+            NotificationStatus::Sent,
+            new DateTimeImmutable('2026-12-22T11:00:00Z'),
+            new DateTimeImmutable('2026-12-23T11:00:00Z'),
+            group: 'reminder:1',
+            kind: NotificationKind::Withdrawal,
+        ));
+
+        $answer = self::send(
+            self::query('mutation { sendTestNotification { notification { kind status } } }'),
+            [SendTestNotification::class => $test],
+        );
+
+        self::assertSame(
+            ['data' => ['sendTestNotification' => ['notification' => ['kind' => 'WITHDRAWAL', 'status' => 'SENT']]]],
             Responses::json($answer),
         );
     }

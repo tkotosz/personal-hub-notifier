@@ -6,6 +6,8 @@ namespace App\Presentation\Events;
 
 use App\Application\RequestNotification\Data\NotificationRequested;
 use App\Application\RequestNotification\RequestNotification;
+use App\Application\WithdrawNotifications\Data\GroupWithdrawn;
+use App\Application\WithdrawNotifications\WithdrawNotifications;
 use CloudEvents\V1\CloudEventInterface;
 use OpenTelemetry\API\Globals;
 use OpenTelemetry\API\Trace\Propagation\TraceContextPropagator;
@@ -84,12 +86,17 @@ final readonly class HandleEvent
     /** @throws RuntimeException when the use case's store is down */
     private function work(CloudEventInterface $event): void
     {
-        $result = str_ends_with($event->getType(), '.notification.requested')
-            ? $this->pipelines->run(
+        $result = match (true) {
+            str_ends_with($event->getType(), '.notification.requested') => $this->pipelines->run(
                 RequestNotification::class,
                 new NotificationRequested($event->getSource(), self::data($event), $this->clock->now()),
-            )
-            : null; // bound by mistake: nothing to do
+            ),
+            str_ends_with($event->getType(), '.notification.withdrawn') => $this->pipelines->run(
+                WithdrawNotifications::class,
+                new GroupWithdrawn($event->getSource(), self::data($event), $this->clock->now()),
+            ),
+            default => null, // bound by mistake: nothing to do
+        };
         if ($result instanceof BrokenPipe) {
             throw new RuntimeException(
                 "Handling {$event->getType()} broke: {$result->exception->getMessage()}",

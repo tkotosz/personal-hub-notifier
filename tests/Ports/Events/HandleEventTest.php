@@ -6,6 +6,8 @@ namespace App\Tests\Ports\Events;
 
 use App\Application\RequestNotification\Data\NotificationRequested;
 use App\Application\RequestNotification\RequestNotification;
+use App\Application\WithdrawNotifications\Data\GroupWithdrawn;
+use App\Application\WithdrawNotifications\WithdrawNotifications;
 use App\Domain\Notification;
 use App\Domain\NotificationStatus;
 use App\Domain\Urgency;
@@ -26,9 +28,9 @@ use Turnout\Pipelines;
 use Turnout\Testing\StandIn;
 
 /**
- * A port test of the way in for events: a `<service>.notification.requested` event made into the
- * use case's command (its source and data), handled once (a repeat skipped), and a use case that
- * broke thrown, so the message stays on the queue.
+ * A port test of the way in for events: a `<service>.notification.requested` or
+ * `.withdrawn` event made into its use case's command (its source and data), handled once (a repeat
+ * skipped), and a use case that broke thrown, so the message stays on the queue.
  */
 final class HandleEventTest extends TestCase
 {
@@ -53,7 +55,7 @@ final class HandleEventTest extends TestCase
                 );
             },
         );
-        $handle = self::handler($request);
+        $handle = self::handler([RequestNotification::class => $request]);
         $event = new CloudEvent(
             'e1',
             'wornways',
@@ -72,10 +74,35 @@ final class HandleEventTest extends TestCase
         )], $received);
     }
 
+    public function testAWithdrawnEventIsTheWithdrawUseCasesCommand(): void
+    {
+        $withdraw = StandIn::giving(new Notification(
+            'n1',
+            'automations',
+            'w1',
+            'Done: Lunch',
+            null,
+            null,
+            Urgency::High,
+            NotificationStatus::Sent,
+            new DateTimeImmutable('2026-12-14T09:00:00Z'),
+            new DateTimeImmutable('2026-12-15T09:00:00Z'),
+        ));
+        $handle = self::handler([WithdrawNotifications::class => $withdraw]);
+        $data = ['dedupeKey' => 'w1', 'group' => 'reminder:1', 'title' => 'Done: Lunch'];
+
+        $handle(new CloudEvent('e1', 'automations', 'automations.notification.withdrawn', $data));
+
+        self::assertEquals(
+            new GroupWithdrawn('automations', $data, new DateTimeImmutable('2026-12-14T09:00:00Z')),
+            $withdraw->received(),
+        );
+    }
+
     public function testAUseCaseThatBrokeThrows(): void
     {
         $broke = new BrokenPipe(new RuntimeException('database down'), 'RecordRequest');
-        $handle = self::handler(StandIn::giving($broke));
+        $handle = self::handler([RequestNotification::class => StandIn::giving($broke)]);
 
         try {
             $handle(new CloudEvent('e1', 'wornways', 'wornways.notification.requested', ['dedupeKey' => 'k']));
@@ -85,8 +112,8 @@ final class HandleEventTest extends TestCase
         }
     }
 
-    /** @param StandIn|Pipeline<NotificationRequested, Notification, BrokenPipe> $request */
-    private static function handler(StandIn|Pipeline $request): HandleEvent
+    /** @param array<class-string, StandIn|Pipeline<NotificationRequested, Notification, BrokenPipe>> $uses */
+    private static function handler(array $uses): HandleEvent
     {
         $pdo = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $pdo->exec(
@@ -96,7 +123,7 @@ final class HandleEventTest extends TestCase
 
         return TestContainer::create([
             Pipelines::class => static fn (Container $c): Pipelines => new Pipelines($c)
-                ->with([RequestNotification::class => $request]),
+                ->with($uses),
             Deduplication::class => new Deduplication($pdo),
             ClockInterface::class => new FixedClock('2026-12-14T09:00:00Z'),
         ])->get(HandleEvent::class);

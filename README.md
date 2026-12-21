@@ -9,6 +9,10 @@ framework.
 
 - **Requests** come from the `notifier` queue (bound to `*.notification.requested`): checked and
   kept (queued, rejected with the reason, or a duplicate of an earlier `(source, dedupeKey)`).
+- **Withdrawals** come from the same queue (bound to `*.notification.withdrawn`): what of the sender's
+  group still waits ends as `WITHDRAWN`; when the group's newest notification was pushed to a device,
+  a withdraw message goes to every device at once (a row of its own in the history, `kind`
+  `WITHDRAWAL`; no events).
 - **Delivery** happens in the worker's rounds: what is due goes to every registered device
   (`minishlink/web-push`, VAPID); low and normal ones wait out the quiet hours (22:00 to 07:00 in
   Budapest by default); refused by every device, a notification is tried again after 10 seconds,

@@ -28,6 +28,13 @@ enum NotificationStatus {
   NO_DEVICE
   REJECTED
   DUPLICATE
+  WITHDRAWN
+}
+
+"A notification a service asked for, or the withdrawal of a group (a <service>.notification.withdrawn event)."
+enum NotificationKind {
+  NOTIFICATION
+  WITHDRAWAL
 }
 
 """
@@ -53,9 +60,10 @@ enum NotificationUrgency {
   HIGH
 }
 
-"A notification a service asked for (a <service>.notification.requested event), and what became of it."
+"A notification a service asked for (a <service>.notification.requested event) or the withdrawal of a group (<service>.notification.withdrawn), and what became of it."
 type Notification @key(fields: "id") {
   id: ID!
+  kind: NotificationKind!
   "The service that asked (the event's source)."
   source: String!
   dedupeKey: String!

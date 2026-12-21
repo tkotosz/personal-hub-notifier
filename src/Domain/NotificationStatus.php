@@ -15,6 +15,8 @@ enum NotificationStatus: string
     case NoDevice = 'NO_DEVICE';
     case Rejected = 'REJECTED';
     case Duplicate = 'DUPLICATE';
+    /** Still waiting when its sender withdrew its group: never sent. */
+    case Withdrawn = 'WITHDRAWN';
 
     /** Still to go: queued, or held by quiet hours. Never deleted. */
     public function isWaiting(): bool

@@ -9,7 +9,8 @@ use Tkotosz\NoThrow\NoThrow;
 
 /**
  * A notification as the notifier keeps it: what was asked, the channels it goes by (the override
- * already applied), where it is, how many times push and email were tried.
+ * already applied), where it is, how many times push and email were tried. A withdrawal of a
+ * group is kept as one too (`kind`), going by push only.
  */
 final readonly class Notification
 {
@@ -36,6 +37,14 @@ final readonly class Notification
         public bool $silent = false,
         /** @var list<NotificationAction> */
         public array $actions = [],
+        public NotificationKind $kind = NotificationKind::Notification,
     ) {
+    }
+
+    /** Low and normal notifications wait out the quiet hours; a withdrawal never does. */
+    #[NoThrow]
+    public function waitsOutQuietHours(): bool
+    {
+        return $this->kind === NotificationKind::Notification && $this->urgency !== Urgency::High;
     }
 }

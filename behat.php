@@ -10,6 +10,7 @@ use App\Tests\Application\RegisterPushDeviceContext;
 use App\Tests\Application\RequestNotificationContext;
 use App\Tests\Application\SendTestNotificationContext;
 use App\Tests\Application\UpdateNotificationSettingsContext;
+use App\Tests\Application\WithdrawNotificationsContext;
 use App\Tests\TestContainer;
 use Behat\Config\Config;
 use Behat\Config\Profile;
@@ -34,6 +35,7 @@ return new Config()->withProfile(
             UpdateNotificationSettingsContext::class,
             EmailContext::class,
             DeleteNotificationsContext::class,
+            WithdrawNotificationsContext::class,
         ),
     ),
 );

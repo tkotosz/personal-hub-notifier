@@ -10,7 +10,8 @@ use RuntimeException;
 /**
  * The notifications, kept with their deliveries. A change that ends a notification announces it
  * in the same transaction: `notifier.notification.sent`, or `notifier.notification.failed` for a
- * failure (`NotificationStatus::isFailure()`).
+ * failure (`NotificationStatus::isFailure()`). A withdrawal is kept and delivered like a
+ * notification but announces nothing.
  */
 interface Notifications
 {
@@ -23,6 +24,33 @@ interface Notifications
 
     /** @throws RuntimeException when the store is down */
     public function reject(InvalidRequest $request): Notification;
+
+    /**
+     * Keeps a withdrawal: the notifications of its source and group still waiting (queued, held)
+     * end as withdrawn, and the withdrawal is kept as a row of its own: queued to be pushed when
+     * `$push`, else already sent with no delivery. A duplicate (the source and key were
+     * withdrawn before) is kept as one and changes nothing else. Announces nothing.
+     *
+     * @throws RuntimeException when the store is down
+     */
+    public function withdraw(Withdrawal $withdrawal, bool $push): Notification;
+
+    /**
+     * Keeps an invalid withdrawal as rejected, with the reason. Announces nothing.
+     *
+     * @throws RuntimeException when the store is down
+     */
+    public function rejectWithdrawal(InvalidRequest $request): Notification;
+
+    /**
+     * Whether something of the group may still be shown on the devices: the newest of its
+     * withdrawals and of its notifications a device accepted (a sent delivery with a device) is a
+     * notification. One that never reached a device (queued, held, failed, expired) replaces
+     * nothing there, so an older one that did is still shown.
+     *
+     * @throws RuntimeException when the store is down
+     */
+    public function shownOnDevices(string $source, string $group): bool;
 
     /**
      * Those waiting (queued, held) whose next try is due, oldest first.

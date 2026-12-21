@@ -381,6 +381,7 @@ final class AdminSubgraph
             'text' => $notification->text,
             'link' => $notification->link,
             'urgency' => strtoupper($notification->urgency->value),
+            'kind' => $notification->kind->value,
             'group' => $notification->group,
             'sticky' => $notification->sticky,
             'status' => $notification->status->value,
