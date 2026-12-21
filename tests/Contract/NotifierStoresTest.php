@@ -471,27 +471,53 @@ final class NotifierStoresTest extends TestCase
 
     /** @param Closure(): Stores $adapter */
     #[DataProvider('adapters')]
-    public function testTheNewestOfAGroupIsANotificationOrAWithdrawalButNeverADuplicate(Closure $adapter): void
+    public function testAGroupIsShownOnDevicesWhileTheNewestOfWhatReachedThemIsANotification(Closure $adapter): void
     {
-        [$notifications] = $adapter();
-        self::assertNull($notifications->newestInGroup('automations', 'nothing yet'));
-
-        $first = $notifications->record(
-            self::request('automations', 'a', '2026-12-14T09:00:00.001Z', ['group' => 'g']),
+        [$notifications, $devices] = $adapter();
+        $device = $devices->register(self::device('Phone'), new DateTimeImmutable('2026-12-14T08:00:00Z'));
+        $shown = static fn (string $source = 'automations'): bool => $notifications->shownOnDevices($source, 'g');
+        $accept = static fn (string $id) => $notifications->recordDelivery(
+            $id,
+            Channel::Push,
+            $device->id,
+            DeliveryStatus::Sent,
+            new DateTimeImmutable('2026-12-14T09:00:00Z'),
+            null,
         );
-        $notifications->record(self::request('automations', 'b', '2026-12-14T09:00:00.002Z', ['group' => 'other']));
-        $notifications->record(self::request('wornways', 'c', '2026-12-14T09:00:00.003Z', ['group' => 'g']));
-        self::assertSame($first->id, $notifications->newestInGroup('automations', 'g')?->id);
-
-        $notifications->record(self::request('automations', 'a', '2026-12-14T09:00:00.004Z', ['group' => 'g']));
-        self::assertSame($first->id, $notifications->newestInGroup('automations', 'g')->id, 'a duplicate is not');
-
-        $withdrawal = $notifications->withdraw(
-            self::withdrawal('automations', 'w1', 'g', '2026-12-14T09:00:00.005Z'),
-            true,
+        $request = static fn (string $source, string $key, string $at, string $group = 'g') => $notifications->record(
+            self::request($source, $key, $at, ['group' => $group]),
         );
-        $newest = $notifications->newestInGroup('automations', 'g');
-        self::assertSame([$withdrawal->id, NotificationKind::Withdrawal], [$newest->id, $newest->kind]);
+
+        self::assertFalse($shown(), 'nothing of the group yet');
+
+        $first = $request('automations', 'a', '2026-12-14T09:00:00.001Z');
+        $request('automations', 'b', '2026-12-14T09:00:00.002Z', 'other');
+        self::assertFalse($shown(), 'queued: no device took it');
+
+        $accept($first->id);
+        $request('wornways', 'c', '2026-12-14T09:00:00.003Z');
+        self::assertTrue($shown(), 'another source\'s group is its own');
+        self::assertFalse($shown('wornways'));
+
+        $second = $request('automations', 'd', '2026-12-14T09:00:00.004Z');
+        $notifications->finish(
+            $second->id,
+            NotificationStatus::Failed,
+            'No device accepted it',
+            new DateTimeImmutable('2026-12-14T09:00:05Z'),
+        );
+        $request('automations', 'a', '2026-12-14T09:00:00.005Z');
+        self::assertTrue($shown(), 'a newer one that failed, or a duplicate, replaces nothing');
+
+        $notifications->withdraw(self::withdrawal('automations', 'w1', 'g', '2026-12-14T09:00:00.006Z'), true);
+        self::assertFalse($shown(), 'withdrawn after it');
+
+        $request('automations', 'e', '2026-12-14T09:00:00.007Z');
+        self::assertFalse($shown(), 'a newer one never delivered');
+
+        $third = $request('automations', 'f', '2026-12-14T09:00:00.008Z');
+        $accept($third->id);
+        self::assertTrue($shown(), 'a newer one a device took');
     }
 
     public function testARequestIsKeptInsideTheTransactionTheConsumerOpened(): void

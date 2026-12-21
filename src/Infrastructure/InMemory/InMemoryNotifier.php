@@ -175,19 +175,20 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
         return $notification;
     }
 
-    public function newestInGroup(string $source, string $group): ?Notification
+    public function shownOnDevices(string $source, string $group): bool
     {
         $newest = null;
         foreach ($this->notifications as $kept) {
             if (
                 $kept->source === $source && $kept->group === $group
                 && !in_array($kept->status, [NotificationStatus::Duplicate, NotificationStatus::Rejected], true)
+                && ($kept->kind === NotificationKind::Withdrawal || $this->acceptedBy($kept->id) !== [])
             ) {
                 $newest = $kept;
             }
         }
 
-        return $newest;
+        return $newest !== null && $newest->kind === NotificationKind::Notification;
     }
 
     public function due(DateTimeImmutable $now, int $max): array

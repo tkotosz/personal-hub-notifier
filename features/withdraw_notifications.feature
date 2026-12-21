@@ -151,6 +151,61 @@ Feature: Withdraw a group of notifications
     When automations withdraws the group "reminder:1" with key "w2" and the title "Done again"
     Then the withdrawal "Done again" is queued
 
+  Scenario: An older one is still shown: a newer one that is queued is withdrawn and the withdraw message goes
+    Given the owner's devices "Phone" and "Laptop"
+    And automations asked to notify the owner with:
+      | dedupeKey | reminder:1:a |
+      | title     | Lunch        |
+      | group     | reminder:1   |
+    And the notifications are delivered
+    And automations asked to notify the owner with:
+      | dedupeKey | reminder:1:b |
+      | title     | Lunch again  |
+      | group     | reminder:1   |
+    When automations withdraws the group "reminder:1" with key "w1" and the title "Done: Lunch"
+    Then the notification "Lunch again" is withdrawn
+    And the withdrawal "Done: Lunch" is queued
+    When the notifications are delivered
+    Then "Done: Lunch" went to "Phone" and "Laptop"
+
+  Scenario: An older one is still shown: a newer one that failed on every device does not change that
+    Given the owner's devices "Phone" and "Laptop"
+    And automations asked to notify the owner with:
+      | dedupeKey | reminder:1:a |
+      | title     | Lunch        |
+      | group     | reminder:1   |
+    And the notifications are delivered
+    And the push service of "Phone" refuses with "500 Internal Server Error"
+    And the push service of "Laptop" refuses with "500 Internal Server Error"
+    And automations asked to notify the owner with:
+      | dedupeKey | reminder:1:b |
+      | title     | Lunch again  |
+      | group     | reminder:1   |
+    And the notifications are delivered
+    And 10 seconds pass and the notifications are delivered
+    And 60 seconds pass and the notifications are delivered
+    And 300 seconds pass and the notifications are delivered
+    And the notification "Lunch again" is failed
+    When automations withdraws the group "reminder:1" with key "w1" and the title "Done: Lunch"
+    Then the withdrawal "Done: Lunch" is queued
+
+  Scenario: Withdrawn, then a newer one never delivered: not pushed again
+    Given the owner's devices "Phone" and "Laptop"
+    And automations asked to notify the owner with:
+      | dedupeKey | reminder:1:a |
+      | title     | Lunch        |
+      | group     | reminder:1   |
+    And the notifications are delivered
+    And automations withdrew the group "reminder:1" with key "w1" and the title "Done: Lunch"
+    And the notifications are delivered
+    And automations asked to notify the owner with:
+      | dedupeKey | reminder:1:b |
+      | title     | Lunch again  |
+      | group     | reminder:1   |
+    When automations withdraws the group "reminder:1" with key "w2" and the title "Done again"
+    Then the notification "Lunch again" is withdrawn
+    And the withdrawal "Done again" is sent with no delivery
+
   Scenario: Nothing is pushed for a group nothing was sent in
     Given the owner's devices "Phone" and "Laptop"
     When automations withdraws the group "reminder:1" with key "w1" and the title "Done: Lunch"

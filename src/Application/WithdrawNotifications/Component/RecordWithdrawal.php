@@ -7,15 +7,14 @@ namespace App\Application\WithdrawNotifications\Component;
 use App\Application\WithdrawNotifications\Data\GroupWithdrawn;
 use App\Domain\InvalidRequest;
 use App\Domain\Notification;
-use App\Domain\NotificationKind;
 use App\Domain\Notifications;
 use App\Domain\Withdrawal;
 use RuntimeException;
 
 /**
- * The withdrawal kept. The withdraw message is pushed only when the group's newest row is a
- * notification that a device accepted: when nothing of the group went out, or a withdrawal came
- * after it already, there is nothing on the devices to close.
+ * The withdrawal kept. The withdraw message is pushed only when something of the group may still
+ * be shown on the devices (`Notifications::shownOnDevices()`): when nothing of the group reached
+ * a device, or a withdrawal came after what did, there is nothing there to close.
  */
 final readonly class RecordWithdrawal
 {
@@ -31,11 +30,10 @@ final readonly class RecordWithdrawal
         if ($withdrawal instanceof InvalidRequest) {
             return $this->notifications->rejectWithdrawal($withdrawal);
         }
-        $newest = $this->notifications->newestInGroup($withdrawal->source, $withdrawal->group);
-        $shown = $newest !== null
-            && $newest->kind === NotificationKind::Notification
-            && $this->notifications->acceptedBy($newest->id) !== [];
 
-        return $this->notifications->withdraw($withdrawal, $shown);
+        return $this->notifications->withdraw(
+            $withdrawal,
+            $this->notifications->shownOnDevices($withdrawal->source, $withdrawal->group),
+        );
     }
 }

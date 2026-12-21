@@ -192,13 +192,15 @@ final readonly class PostgresNotifications implements Notifications, Notificatio
         });
     }
 
-    public function newestInGroup(string $source, string $group): ?Notification
+    public function shownOnDevices(string $source, string $group): bool
     {
-        return $this->list($this->query(
-            'SELECT ' . $this->columns() . ' FROM notifications WHERE source = :source AND group_name = :group'
-            . " AND status NOT IN ('DUPLICATE', 'REJECTED') ORDER BY requested_at DESC, id DESC LIMIT 1",
+        return $this->query(
+            'SELECT kind FROM notifications WHERE source = :source AND group_name = :group'
+            . " AND status NOT IN ('DUPLICATE', 'REJECTED') AND (kind = 'WITHDRAWAL' OR EXISTS ("
+            . " SELECT 1 FROM deliveries WHERE notification_id = notifications.id AND status = 'SENT'"
+            . ' AND device_id IS NOT NULL)) ORDER BY requested_at DESC, id DESC LIMIT 1',
             ['source' => $source, 'group' => $group],
-        ))[0] ?? null;
+        )->fetchColumn() === NotificationKind::Notification->value;
     }
 
     public function due(DateTimeImmutable $now, int $max): array

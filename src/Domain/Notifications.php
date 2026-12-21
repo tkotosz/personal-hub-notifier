@@ -43,12 +43,14 @@ interface Notifications
     public function rejectWithdrawal(InvalidRequest $request): Notification;
 
     /**
-     * The newest of a group of a source, notification or withdrawal (not a duplicate or a
-     * rejected one); null when there is none.
+     * Whether something of the group may still be shown on the devices: the newest of its
+     * withdrawals and of its notifications a device accepted (a sent delivery with a device) is a
+     * notification. One that never reached a device (queued, held, failed, expired) replaces
+     * nothing there, so an older one that did is still shown.
      *
      * @throws RuntimeException when the store is down
      */
-    public function newestInGroup(string $source, string $group): ?Notification;
+    public function shownOnDevices(string $source, string $group): bool;
 
     /**
      * Those waiting (queued, held) whose next try is due, oldest first.
