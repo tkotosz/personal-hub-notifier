@@ -281,7 +281,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-16T21:34:52+00:00"
+            "time": "2026-12-16T21:34:52+00:00",
+            "published-time": "2026-12-16T21:35:43+00:00"
         },
         {
             "name": "doctrine/lexer",
@@ -1447,7 +1448,8 @@
                 "issues": "https://github.com/php-http/discovery/issues",
                 "source": "https://github.com/php-http/discovery/tree/1.21.0"
             },
-            "time": "2026-11-29T13:21:59+00:00"
+            "time": "2026-11-29T13:21:59+00:00",
+            "published-time": "2026-11-29T13:22:22+00:00"
         },
         {
             "name": "php-http/httplug",
@@ -1657,7 +1659,8 @@
                 "issues": "https://github.com/php-fig/container/issues",
                 "source": "https://github.com/php-fig/container/tree/2.0.2"
             },
-            "time": "2021-11-05T16:47:00+00:00"
+            "time": "2021-11-05T16:47:00+00:00",
+            "published-time": "2021-11-05T16:53:27+00:00"
         },
         {
             "name": "psr/http-client",
@@ -1764,7 +1767,8 @@
             "support": {
                 "source": "https://github.com/php-fig/http-factory"
             },
-            "time": "2024-04-15T12:06:14+00:00"
+            "time": "2024-04-15T12:06:14+00:00",
+            "published-time": "2024-05-10T07:32:19+00:00"
         },
         {
             "name": "psr/http-message",
@@ -1817,7 +1821,8 @@
             "support": {
                 "source": "https://github.com/php-fig/http-message/tree/2.0"
             },
-            "time": "2023-04-04T09:54:51+00:00"
+            "time": "2023-04-04T09:54:51+00:00",
+            "published-time": "2023-04-04T09:55:35+00:00"
         },
         {
             "name": "psr/http-server-handler",
@@ -1873,7 +1878,8 @@
             "support": {
                 "source": "https://github.com/php-fig/http-server-handler/tree/1.0.2"
             },
-            "time": "2023-04-10T20:06:20+00:00"
+            "time": "2023-04-10T20:06:20+00:00",
+            "published-time": "2023-04-10T20:07:30+00:00"
         },
         {
             "name": "psr/http-server-middleware",
@@ -1930,7 +1936,8 @@
                 "issues": "https://github.com/php-fig/http-server-middleware/issues",
                 "source": "https://github.com/php-fig/http-server-middleware/tree/1.0.2"
             },
-            "time": "2023-04-11T06:14:47+00:00"
+            "time": "2023-04-11T06:14:47+00:00",
+            "published-time": "2023-04-11T06:15:22+00:00"
         },
         {
             "name": "psr/log",
@@ -1980,7 +1987,8 @@
             "support": {
                 "source": "https://github.com/php-fig/log/tree/3.0.2"
             },
-            "time": "2024-09-11T13:17:53+00:00"
+            "time": "2024-09-11T13:17:53+00:00",
+            "published-time": "2024-09-11T13:21:14+00:00"
         },
         {
             "name": "ramsey/collection",
@@ -2397,7 +2405,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-15T14:03:18+00:00"
+            "time": "2026-12-15T14:03:18+00:00",
+            "published-time": "2026-12-16T08:38:58+00:00"
         },
         {
             "name": "symfony/deprecation-contracts",
@@ -2468,7 +2477,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-09-16T14:15:10+00:00"
+            "time": "2026-09-16T14:15:10+00:00",
+            "published-time": "2026-11-04T11:25:34+00:00"
         },
         {
             "name": "symfony/dotenv",
@@ -2545,7 +2555,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-15T14:03:18+00:00"
+            "time": "2026-12-15T14:03:18+00:00",
+            "published-time": "2026-12-16T08:39:25+00:00"
         },
         {
             "name": "symfony/http-client",
@@ -2908,7 +2919,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-04-10T16:19:22+00:00"
+            "time": "2026-04-10T16:19:22+00:00",
+            "published-time": "2026-04-26T14:44:50+00:00"
         },
         {
             "name": "symfony/polyfill-intl-grapheme",
@@ -2990,7 +3002,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-05T12:29:26+00:00"
+            "time": "2026-12-05T12:29:26+00:00",
+            "published-time": "2026-12-05T15:40:28+00:00"
         },
         {
             "name": "symfony/polyfill-intl-idn",
@@ -3162,7 +3175,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-09-23T22:02:09+00:00"
+            "time": "2026-09-23T22:02:09+00:00",
+            "published-time": "2026-09-30T10:23:47+00:00"
         },
         {
             "name": "symfony/polyfill-mbstring",
@@ -3247,7 +3261,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-05T12:29:41+00:00"
+            "time": "2026-12-05T12:29:41+00:00",
+            "published-time": "2026-12-05T15:40:28+00:00"
         },
         {
             "name": "symfony/polyfill-php80",
@@ -3331,7 +3346,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-09-25T15:50:05+00:00"
+            "time": "2026-09-25T15:50:05+00:00",
+            "published-time": "2026-09-30T10:23:35+00:00"
         },
         {
             "name": "symfony/polyfill-php83",
@@ -3491,7 +3507,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-10-30T15:20:09+00:00"
+            "time": "2026-10-30T15:20:09+00:00",
+            "published-time": "2026-11-15T14:20:22+00:00"
         },
         {
             "name": "symfony/service-contracts",
@@ -3578,7 +3595,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-10-20T17:38:25+00:00"
+            "time": "2026-10-20T17:38:25+00:00",
+            "published-time": "2026-11-04T11:25:33+00:00"
         },
         {
             "name": "symfony/string",
@@ -3668,7 +3686,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-15T16:58:10+00:00"
+            "time": "2026-12-15T16:58:10+00:00",
+            "published-time": "2026-12-16T08:39:13+00:00"
         },
         {
             "name": "tbachert/spi",
@@ -3989,7 +4008,8 @@
                 "issues": "https://github.com/tkotosz/container/issues",
                 "source": "https://github.com/tkotosz/container/tree/1.0.2"
             },
-            "time": "2026-12-12T08:48:17+00:00"
+            "time": "2026-12-12T08:48:17+00:00",
+            "published-time": "2026-12-12T10:10:57+00:00"
         },
         {
             "name": "tkotosz/graphql-federation",
@@ -4094,7 +4114,8 @@
                 "issues": "https://github.com/tkotosz/no-throw/issues",
                 "source": "https://github.com/tkotosz/no-throw/tree/1.0.2"
             },
-            "time": "2026-12-12T08:42:34+00:00"
+            "time": "2026-12-12T08:42:34+00:00",
+            "published-time": "2026-12-12T08:42:47+00:00"
         },
         {
             "name": "tkotosz/personal-hub-sdk",
@@ -4162,16 +4183,16 @@
         },
         {
             "name": "tkotosz/turnout",
-            "version": "0.14.1",
+            "version": "0.14.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/tkotosz/turnout.git",
-                "reference": "e2e62244ad17cbbe4f5927fcc5bd4baa9438630e"
+                "reference": "f4d80833d4bf10f2de1553407033f44124556c1a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/tkotosz/turnout/zipball/e2e62244ad17cbbe4f5927fcc5bd4baa9438630e",
-                "reference": "e2e62244ad17cbbe4f5927fcc5bd4baa9438630e",
+                "url": "https://api.github.com/repos/tkotosz/turnout/zipball/f4d80833d4bf10f2de1553407033f44124556c1a",
+                "reference": "f4d80833d4bf10f2de1553407033f44124556c1a",
                 "shasum": ""
             },
             "require": {
@@ -4228,9 +4249,10 @@
             "description": "A web framework on Turnout's typed two-track pipelines: an application as one pipeline from request to response, console commands as pipelines (Symfony Console) and command-line applications of their own, a kernel and a container for projects, and its tools: serve, export, view (with tkotosz/turnout-viewer), map, runs and run, the application and its runs as text, shell, a PHP prompt in the project (with psy/psysh)",
             "support": {
                 "issues": "https://github.com/tkotosz/turnout/issues",
-                "source": "https://github.com/tkotosz/turnout/tree/0.14.1"
+                "source": "https://github.com/tkotosz/turnout/tree/0.14.2"
             },
-            "time": "2026-12-16T21:11:58+00:00"
+            "time": "2026-12-18T07:20:48+00:00",
+            "published-time": "2026-12-18T07:21:03+00:00"
         },
         {
             "name": "tkotosz/turnout-opentelemetry",
@@ -4341,7 +4363,8 @@
                 "issues": "https://github.com/tkotosz/turnout-pipeline/issues",
                 "source": "https://github.com/tkotosz/turnout-pipeline/tree/0.7.0"
             },
-            "time": "2026-12-16T16:31:33+00:00"
+            "time": "2026-12-16T16:31:33+00:00",
+            "published-time": "2026-12-16T16:33:03+00:00"
         },
         {
             "name": "tkotosz/types",
@@ -4392,7 +4415,8 @@
                 "issues": "https://github.com/tkotosz/types/issues",
                 "source": "https://github.com/tkotosz/types/tree/1.0.2"
             },
-            "time": "2026-12-12T08:43:42+00:00"
+            "time": "2026-12-12T08:43:42+00:00",
+            "published-time": "2026-12-12T08:43:52+00:00"
         },
         {
             "name": "web-token/jwt-library",
@@ -9036,5 +9060,5 @@
         "ext-pdo_pgsql": "*"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.9.0"
+    "plugin-api-version": "2.11.0"
 }
