@@ -14,6 +14,7 @@ use App\Domain\EmailAddress;
 use App\Domain\InvalidRequest;
 use App\Domain\NewPushDevice;
 use App\Domain\Notification;
+use App\Domain\NotificationKind;
 use App\Domain\NotificationRequest;
 use App\Domain\Notifications;
 use App\Domain\NotificationStatus;
@@ -22,6 +23,7 @@ use App\Domain\PushDevices;
 use App\Domain\QuietHours;
 use App\Domain\Settings;
 use App\Domain\Urgency;
+use App\Domain\Withdrawal;
 use App\Infrastructure\Uuid7;
 use DateTimeImmutable;
 use RuntimeException;
@@ -56,7 +58,8 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
     public function record(NotificationRequest $request): Notification
     {
         $taken = array_filter($this->notifications, static fn (Notification $kept): bool
-            => $kept->source === $request->source && $kept->dedupeKey === $request->dedupeKey
+            => $kept->kind === NotificationKind::Notification
+            && $kept->source === $request->source && $kept->dedupeKey === $request->dedupeKey
             && !in_array($kept->status, [NotificationStatus::Duplicate, NotificationStatus::Rejected], true));
         $notification = new Notification(
             Uuid7::at($request->requestedAt),
@@ -104,6 +107,89 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
         return $notification;
     }
 
+    public function withdraw(Withdrawal $withdrawal, bool $push): Notification
+    {
+        $taken = array_filter($this->notifications, static fn (Notification $kept): bool
+            => $kept->kind === NotificationKind::Withdrawal
+            && $kept->source === $withdrawal->source && $kept->dedupeKey === $withdrawal->dedupeKey
+            && !in_array($kept->status, [NotificationStatus::Duplicate, NotificationStatus::Rejected], true));
+        $status = match (true) {
+            $taken !== [] => NotificationStatus::Duplicate,
+            $push => NotificationStatus::Queued,
+            default => NotificationStatus::Sent,
+        };
+        $notification = new Notification(
+            Uuid7::at($withdrawal->requestedAt),
+            $withdrawal->source,
+            $withdrawal->dedupeKey,
+            $withdrawal->title,
+            $withdrawal->text,
+            null,
+            Urgency::High,
+            $status,
+            $withdrawal->requestedAt,
+            $withdrawal->expiresAt(),
+            sentAt: $status === NotificationStatus::Sent ? $withdrawal->requestedAt : null,
+            reason: $taken === [] ? null : 'Withdrawn before (the same source and dedupeKey)',
+            group: $withdrawal->group,
+            kind: NotificationKind::Withdrawal,
+        );
+        if ($taken === []) {
+            foreach ($this->notifications as $id => $kept) {
+                if (
+                    $kept->kind === NotificationKind::Notification && $kept->status->isWaiting()
+                    && $kept->source === $withdrawal->source && $kept->group === $withdrawal->group
+                ) {
+                    $this->change($id, [
+                        'status' => NotificationStatus::Withdrawn,
+                        'reason' => 'Its sender withdrew the group',
+                    ]);
+                    $this->nextAttempt[$id] = null;
+                }
+            }
+        }
+        $this->notifications[$notification->id] = $notification;
+        $this->nextAttempt[$notification->id] = null;
+
+        return $notification;
+    }
+
+    public function rejectWithdrawal(InvalidRequest $request): Notification
+    {
+        $notification = new Notification(
+            Uuid7::at($request->requestedAt),
+            $request->source,
+            $request->dedupeKey,
+            $request->title === '' ? '(no title)' : $request->title,
+            null,
+            null,
+            Urgency::Normal,
+            NotificationStatus::Rejected,
+            $request->requestedAt,
+            $request->requestedAt,
+            reason: $request->reason,
+            kind: NotificationKind::Withdrawal,
+        );
+        $this->notifications[$notification->id] = $notification;
+
+        return $notification;
+    }
+
+    public function newestInGroup(string $source, string $group): ?Notification
+    {
+        $newest = null;
+        foreach ($this->notifications as $kept) {
+            if (
+                $kept->source === $source && $kept->group === $group
+                && !in_array($kept->status, [NotificationStatus::Duplicate, NotificationStatus::Rejected], true)
+            ) {
+                $newest = $kept;
+            }
+        }
+
+        return $newest;
+    }
+
     public function due(DateTimeImmutable $now, int $max): array
     {
         $due = array_filter(
@@ -140,6 +226,9 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
             'reason' => $reason,
             'sentAt' => $status === NotificationStatus::Sent ? $at : null,
         ]);
+        if ($this->notifications[$id]->kind === NotificationKind::Withdrawal) {
+            return;
+        }
         if ($status === NotificationStatus::Sent) {
             $this->announced[] = "notifier.notification.sent $id";
         } elseif ($status->isFailure()) {
@@ -398,6 +487,7 @@ final class InMemoryNotifier implements Notifications, NotificationHistory, Push
             $old->sticky,
             $old->silent,
             $old->actions,
+            $old->kind,
         );
     }
 

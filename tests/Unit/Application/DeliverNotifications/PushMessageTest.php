@@ -7,6 +7,7 @@ namespace App\Tests\Unit\Application\DeliverNotifications;
 use App\Application\DeliverNotifications\Component\PushMessage;
 use App\Domain\InvalidRequest;
 use App\Domain\NotificationRequest;
+use App\Domain\Withdrawal;
 use App\Infrastructure\InMemory\InMemoryNotifier;
 use PHPUnit\Framework\TestCase;
 use Safe\DateTimeImmutable;
@@ -17,6 +18,26 @@ final class PushMessageTest extends TestCase
 {
     /** Web Push carries 4096 bytes of encrypted payload; aes128gcm adds a header and a tag of about 100. */
     private const int LIMIT = 4096;
+
+    public function testAWithdrawalIsTheWithdrawMessage(): void
+    {
+        $at = new DateTimeImmutable('2026-12-22T11:00:00Z');
+        $withdrawal = Withdrawal::fromEvent(
+            'automations',
+            ['dedupeKey' => 'w1', 'group' => 'reminder:1', 'title' => 'Done: Lunch', 'text' => 'Snoozed until 13:00'],
+            $at,
+        );
+        self::assertInstanceOf(Withdrawal::class, $withdrawal);
+        $kept = new InMemoryNotifier()->withdraw($withdrawal, true);
+
+        $message = PushMessage::of($kept);
+
+        self::assertSame(
+            '{"kind":"withdraw","id":"' . $kept->id . '","group":"automations:reminder:1",'
+            . '"title":"Done: Lunch","text":"Snoozed until 13:00"}',
+            $message,
+        );
+    }
 
     public function testTheLargestMessageStaysFarUnderTheEncryptedPayloadLimit(): void
     {

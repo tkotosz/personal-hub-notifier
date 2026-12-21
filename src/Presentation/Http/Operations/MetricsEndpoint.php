@@ -23,7 +23,7 @@ use Turnout\Pipeline\Pipeline;
 final readonly class MetricsEndpoint
 {
     private const array STATUSES
-        = ['QUEUED', 'HELD', 'SENT', 'FAILED', 'EXPIRED', 'NO_DEVICE', 'REJECTED', 'DUPLICATE'];
+        = ['QUEUED', 'HELD', 'SENT', 'FAILED', 'EXPIRED', 'NO_DEVICE', 'REJECTED', 'DUPLICATE', 'WITHDRAWN'];
 
     public function __construct(private PDO $pdo, private Respond $respond)
     {

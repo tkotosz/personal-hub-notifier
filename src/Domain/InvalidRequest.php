@@ -10,7 +10,8 @@ use Turnout\Pipeline\DomainError;
 
 /**
  * A request for a notification that cannot be sent (a required field missing, a link outside the
- * admin app): recorded as rejected with the reason, with what could be read of it.
+ * admin app), or a withdrawal that cannot be made: recorded as rejected with the reason, with
+ * what could be read of it.
  */
 final readonly class InvalidRequest implements DomainError
 {

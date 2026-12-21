@@ -12,12 +12,14 @@ use App\Domain\EmailAddress;
 use App\Domain\InvalidRequest;
 use App\Domain\NewPushDevice;
 use App\Domain\NotificationAction;
+use App\Domain\NotificationKind;
 use App\Domain\NotificationRequest;
 use App\Domain\Notifications;
 use App\Domain\NotificationStatus;
 use App\Domain\PushDevices;
 use App\Domain\QuietHours;
 use App\Domain\Settings;
+use App\Domain\Withdrawal;
 use App\Infrastructure\InMemory\InMemoryNotifier;
 use App\Infrastructure\Postgres\Connection;
 use App\Infrastructure\Postgres\PostgresNotifications;
@@ -372,6 +374,126 @@ final class NotifierStoresTest extends TestCase
         self::assertNull($settings->emailAddress());
     }
 
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testAWithdrawalEndsWhatWaitsOfItsGroupAndIsKeptAsARowOfItsOwn(Closure $adapter): void
+    {
+        [$notifications, , , $announced] = $adapter();
+        $queued = $notifications->record(self::request('automations', 'a', '2026-12-14T09:00:00.001Z', [
+            'group' => 'reminder:1',
+        ]));
+        $held = $notifications->record(self::request('automations', 'b', '2026-12-14T09:00:00.002Z', [
+            'group' => 'reminder:1',
+        ]));
+        $notifications->hold($held->id);
+        $otherGroup = $notifications->record(self::request('automations', 'c', '2026-12-14T09:00:00.003Z', [
+            'group' => 'reminder:2',
+        ]));
+        $otherSource = $notifications->record(self::request('wornways', 'd', '2026-12-14T09:00:00.004Z', [
+            'group' => 'reminder:1',
+        ]));
+
+        $withdrawal = $notifications->withdraw(
+            self::withdrawal('automations', 'w1', 'reminder:1', '2026-12-14T09:00:01Z'),
+            true,
+        );
+
+        self::assertSame(
+            [NotificationStatus::Withdrawn, NotificationStatus::Withdrawn],
+            [$notifications->notification($queued->id)?->status, $notifications->notification($held->id)?->status],
+        );
+        self::assertSame(NotificationStatus::Queued, $notifications->notification($otherGroup->id)?->status);
+        self::assertSame(NotificationStatus::Queued, $notifications->notification($otherSource->id)?->status);
+        self::assertSame(
+            [NotificationKind::Withdrawal, NotificationStatus::Queued, 'reminder:1', 'Done: Lunch', 'Snoozed'],
+            [$withdrawal->kind, $withdrawal->status, $withdrawal->group, $withdrawal->title, $withdrawal->text],
+        );
+        self::assertSame('2026-12-15T09:00:01', $withdrawal->expiresAt->format('Y-m-d\TH:i:s'));
+        self::assertSame(
+            [$otherGroup->id, $otherSource->id, $withdrawal->id],
+            array_map(static fn ($n) => $n->id, $notifications->due(new DateTimeImmutable('2026-12-14T09:00:02Z'), 10)),
+        );
+        self::assertSame([], $announced());
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testAWithdrawalThatPushesNothingIsSentAndOneIsNotWithdrawnTwice(Closure $adapter): void
+    {
+        [$notifications, , , $announced] = $adapter();
+        $none = $notifications->withdraw(self::withdrawal('automations', 'w1', 'g', '2026-12-14T09:00:00.001Z'), false);
+        $waiting = $notifications->record(self::request('automations', 'a', '2026-12-14T09:00:00.002Z', [
+            'group' => 'g',
+        ]));
+        $repeat = $notifications->withdraw(
+            self::withdrawal('automations', 'w1', 'g', '2026-12-14T09:00:00.003Z'),
+            true,
+        );
+        $sameKeyAsARequest = $notifications->withdraw(
+            self::withdrawal('automations', 'a', 'g', '2026-12-14T09:00:00.004Z'),
+            false,
+        );
+
+        self::assertSame([NotificationStatus::Sent, '2026-12-14T09:00:00'], [
+            $none->status,
+            $none->sentAt?->format('Y-m-d\TH:i:s'),
+        ]);
+        self::assertSame([], $notifications->deliveries([$none->id])[$none->id]);
+        self::assertSame(NotificationStatus::Duplicate, $repeat->status);
+        self::assertSame(NotificationStatus::Withdrawn, $notifications->notification($waiting->id)?->status);
+        self::assertSame(NotificationStatus::Sent, $sameKeyAsARequest->status);
+        self::assertSame([], $announced());
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testARejectedWithdrawalIsKeptAndAnnouncesNothing(Closure $adapter): void
+    {
+        [$notifications, , , $announced] = $adapter();
+        $rejected = $notifications->rejectWithdrawal(
+            new InvalidRequest(
+                'automations',
+                'w1',
+                '',
+                'group is missing',
+                new DateTimeImmutable('2026-12-14T09:00:00Z'),
+            ),
+        );
+        $fixed = $notifications->withdraw(self::withdrawal('automations', 'w1', 'g', '2026-12-14T09:00:01Z'), false);
+
+        self::assertSame(
+            [NotificationKind::Withdrawal, NotificationStatus::Rejected, '(no title)', 'group is missing'],
+            [$rejected->kind, $rejected->status, $rejected->title, $rejected->reason],
+        );
+        self::assertSame(NotificationStatus::Sent, $fixed->status, 'a rejected one does not take the key');
+        self::assertSame([], $announced());
+    }
+
+    /** @param Closure(): Stores $adapter */
+    #[DataProvider('adapters')]
+    public function testTheNewestOfAGroupIsANotificationOrAWithdrawalButNeverADuplicate(Closure $adapter): void
+    {
+        [$notifications] = $adapter();
+        self::assertNull($notifications->newestInGroup('automations', 'nothing yet'));
+
+        $first = $notifications->record(
+            self::request('automations', 'a', '2026-12-14T09:00:00.001Z', ['group' => 'g']),
+        );
+        $notifications->record(self::request('automations', 'b', '2026-12-14T09:00:00.002Z', ['group' => 'other']));
+        $notifications->record(self::request('wornways', 'c', '2026-12-14T09:00:00.003Z', ['group' => 'g']));
+        self::assertSame($first->id, $notifications->newestInGroup('automations', 'g')?->id);
+
+        $notifications->record(self::request('automations', 'a', '2026-12-14T09:00:00.004Z', ['group' => 'g']));
+        self::assertSame($first->id, $notifications->newestInGroup('automations', 'g')->id, 'a duplicate is not');
+
+        $withdrawal = $notifications->withdraw(
+            self::withdrawal('automations', 'w1', 'g', '2026-12-14T09:00:00.005Z'),
+            true,
+        );
+        $newest = $notifications->newestInGroup('automations', 'g');
+        self::assertSame([$withdrawal->id, NotificationKind::Withdrawal], [$newest->id, $newest->kind]);
+    }
+
     public function testARequestIsKeptInsideTheTransactionTheConsumerOpened(): void
     {
         $pdo = self::postgres();
@@ -399,6 +521,17 @@ final class NotifierStoresTest extends TestCase
         );
 
         return $request instanceof NotificationRequest ? $request : throw new LogicException('Not a request');
+    }
+
+    private static function withdrawal(string $source, string $key, string $group, string $at): Withdrawal
+    {
+        $withdrawal = Withdrawal::fromEvent(
+            $source,
+            ['dedupeKey' => $key, 'group' => $group, 'title' => 'Done: Lunch', 'text' => 'Snoozed'],
+            new DateTimeImmutable($at),
+        );
+
+        return $withdrawal instanceof Withdrawal ? $withdrawal : throw new LogicException('Not a withdrawal');
     }
 
     private static function device(string $endpointName, ?string $name = null): NewPushDevice
