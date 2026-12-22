@@ -35,26 +35,44 @@ framework.
   service.
 - **Failed runs** kept to replay: see below.
 
-## Running it
-
-It runs as part of personal-hub's platform (its core `compose.yaml`, the pinned image).
+## Checking it
 
 ```sh
 make test      # Behat and PHPUnit against a PostgreSQL of its own (no platform needed)
 make lint      # PHPStan (level max, the layers) and PHPCS
-make image     # the release image, tkotosz/personal-hub-notifier:<VERSION>, built locally
-make dev       # this checkout's build in personal-hub's running platform (../personal-hub)
-make dev-stop  # back to the pinned image
 ```
 
 In personal-hub, `make contract-verify` checks it with the other services, and its end-to-end
 check (`tests/e2e/notifier.test.mjs`) sends a request through the broker.
 
+## The image
+
+`tkotosz/personal-hub-notifier:X.Y.Z`, published by the release `vX.Y.Z`. HTTP on port 8080: `/graphql/admin`, `/mcp-tools/admin.graphql`, `/health`, `/metrics`.
+
+| Setting | What it is |
+|---|---|
+| `DATABASE_URL` | PostgreSQL, `postgresql://user:password@host:5432/database` |
+| `MESSAGE_BROKER_URL` | RabbitMQ with the events exchange, `amqp://user:password@host:5672/%2f` |
+| `SERVICE_TOKEN` | Its identity towards the hub's connections service |
+| `CONNECTIONS_URL` | That service, default `http://connections:8080` |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | The Web Push key pair. A new pair cuts off every device until it registers again |
+| `VAPID_SUBJECT` | Who push services can write to, a `mailto:` or `https:` address |
+| `ADMIN_URL` | The admin app's address, default `VAPID_SUBJECT` |
+| `OTEL_*` | OpenTelemetry's own settings; off without `OTEL_PHP_AUTOLOAD_ENABLED=true` |
+
+| Command | When |
+|---|---|
+| (the image's own) | The HTTP server |
+| `vendor/bin/turnout db:migrate` | Once before each new version starts |
+| `vendor/bin/turnout worker:run` | Always running: takes the events, delivers the notifications, runs the scheduled jobs |
+
+It writes to `/tmp` and to `/app/var/traces` ("Failed runs"), the volume `notifier-traces` on the hub.
+
 ## Failed runs
 
 A run where a step threw (a request, a command, a use case run from a resolver, the event handler
 or a scheduled job) is kept as a file in `var/traces/`, on the volume `notifier-traces`
-(personal-hub's `compose.yaml`, on all three containers; it lasts across deploys). Only the failed
+(personal-hub's `services/notifier.yaml`, on all three containers; it lasts across deploys). Only the failed
 runs, without values (requests and data may be personal): what ran, on which rail, how long, and
 what threw where. At most 200 a pipeline, the oldest removed first. The tests keep none.
 
