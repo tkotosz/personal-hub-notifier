@@ -1,15 +1,20 @@
 # notifier: a personal-hub platform service built with Turnout
 
 See `README.md` for how it is laid out, run and checked. It meets personal-hub's service contract
-(`../personal-hub/docs/architecture.md`, section 7) and its own contract,
-`../personal-hub/contract/notifications.md`; `make contract-verify` in personal-hub checks it.
-Everything runs in containers (`make test`, `make lint` on their own; `make dev` in the running
-platform): the image has the PHP extensions the service needs (amqp, gmp, pdo_pgsql, opentelemetry).
+(its `docs/architecture.md`, section 7) and its own contract,
+`contract/notifications.md`; `make contract-verify` in personal-hub checks it.
+Everything runs in containers (`make test`, `make lint`), and needs only Docker. The image has the PHP extensions the service needs (amqp, gmp, pdo_pgsql, opentelemetry).
 
-- A platform service: personal-hub's core `compose.yaml` runs it from the pinned image
-  `tkotosz/personal-hub-notifier:<VERSION>` (the Makefile's `VERSION`), with its settings from
-  personal-hub's `bin/platform-services` (`var/platform-services/notifier.env`: the database, the
-  broker user, the VAPID key pair). Its labels are there, not here: keep
+**This repository builds a Docker image and knows nothing of where or how it runs.** What the image accepts is
+in the README ("The image"): keep it in step with the code. Which version runs, with which settings,
+containers, labels and volumes, is decided in personal-hub (`services/notifier.yaml`), and so is running this
+checkout on the local hub (there: `make dev service=notifier`).
+
+**A release** is a GitHub release `vX.Y.Z` on `main` (`gh release create v1.2.3 --generate-notes`): it runs the
+checks and publishes `tkotosz/personal-hub-notifier:X.Y.Z`, once; the tag is the only version. Its notes say
+when a release needs a new setting, container or event label, which then changes in personal-hub with the version.
+
+- Its labels are in personal-hub's `services/notifier.yaml`: keep
   `personal-hub.events.publishes` / `.consumes` in step with what the code records and with
   `Subscriptions`; a volume a container writes to, besides `notifier-cache`, is listed in
   `personal-hub.writable-volumes` (the traces' volume, `notifier-traces`, is).
@@ -22,7 +27,7 @@ platform): the image has the PHP extensions the service needs (amqp, gmp, pdo_pg
   outbox, logger, Web Push, the runs kept, the spans). A change that records an event records it
   through `EventRecorder` inside the change's own transaction (`PostgresNotifications::finish()`).
 - Runs: the runs where a step threw are kept in `var/traces/` (`Traces`: no values, 200 a
-  pipeline), the volume `notifier-traces` in personal-hub's `compose.yaml` (README "Failed runs");
+  pipeline), the volume `notifier-traces` in personal-hub's `services/notifier.yaml` (README "Failed runs");
   every run and stage is a span (`Spans`, the container's `Observer`), nested in the request's or
   the event's span; the kernel's log line for a step that threw carries `runId` beside `traceId`.
   Use cases run from resolvers, the event handler and the worker's scheduled jobs (delivery, the
@@ -80,7 +85,7 @@ platform): the image has the PHP extensions the service needs (amqp, gmp, pdo_pg
   every endpoint is named in `Api` and every command in `Cli`; a failure names the line to write.
   A service that drops a convention deletes its test.
 - `composer.lock` is committed. CI (`.github/workflows/ci.yml`) installs from it and audits it
-  (`composer audit --locked`), weekly too. `.github/workflows/image.yml` publishes the image on a
+  (`composer audit --locked`), weekly too. `release.yml` runs the same checks and publishes the image on a
   `vX.Y.Z` tag. Composer runs on the host (it needs git for the VCS repositories): `composer require … --ignore-platform-req=ext-amqp
   --ignore-platform-req=ext-opentelemetry --ignore-platform-req=ext-pdo_pgsql`.
 - Check every change with `make test` (Behat, PHPUnit; a PostgreSQL of its own) and `make lint` (PHPStan level max,
@@ -100,8 +105,8 @@ Read the service's shape and its runs as text before opening files (`vendor/bin/
   `src/Presentation/Events/HandleEvent.php`, the scheduled jobs' in
   `src/Presentation/Cli/Worker/Work.php`. `map` builds every endpoint and command, so it needs the
   service's settings, database and broker: it runs in the platform's container (in personal-hub,
-  `docker compose exec notifier vendor/bin/turnout map`; `make dev` first for this checkout's
-  build), not on the host or in `make test`'s container.
+  `docker compose exec notifier vendor/bin/turnout map`; there `make dev service=notifier`
+  first for this checkout's build), not on the host or in `make test`'s container.
 - `vendor/bin/turnout runs`: the runs kept in `var/traces/`, newest first, one line each: when,
   the label, the outcome (a value, which error, or broken) and the stage that broke. `--failed`
   shows the failed runs only.
