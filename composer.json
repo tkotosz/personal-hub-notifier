@@ -22,7 +22,7 @@
         "tkotosz/cloudevents-outbox": "^0.2",
         "tkotosz/graphql-federation": "^0.1",
         "tkotosz/personal-hub-sdk": "^0.2",
-        "tkotosz/turnout": "^0.14",
+        "tkotosz/turnout": "^0.16",
         "tkotosz/turnout-opentelemetry": "^0.1"
     },
     "require-dev": {
